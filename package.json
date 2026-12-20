@@ -1,0 +1,28 @@
+{
+  "name": "dont-drop-grandma",
+  "version": "0.1.0",
+  "description": "DON'T DROP GRANDMA! — cooperative physics comedy (prototype)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p . && vite build",
+    "build:single": "tsc -p . && vite build --mode single",
+    "preview": "vite preview",
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "python3 tests/e2e/smoke.py"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}

@@ -1,0 +1,52 @@
+# Architecture
+
+```
+            ┌─────────────── presentation (browser only) ───────────────┐
+ keyboard → │ KeyboardInput ──PlayerInput──┐        Renderer (Three.js)  │
+            │                              │        HUD / screens (DOM)  │
+            └──────────────────────────────┼──────────▲──────────────────┘
+                                           ▼          │ reads state + events
+            ┌──────────────── Simulation (headless, no DOM) ─────────────┐
+            │ Rapier world @ 60 Hz fixed step                            │
+            │  players[] ─ controlPlayer (move, jump, tether, grab)      │
+            │  CarryingSystem (springs at handles + lift + levelling)    │
+            │  Balance → Grandma slip → emergency catch → fall           │
+            │  GripSystem · RageSystem · DialogueSystem · AI controllers │
+            │  checkpoints · finish · EventBus<GameEvents>               │
+            └────────────────────────────────────────────────────────────┘
+```
+
+**Why a headless Simulation?** It runs identically in Node (tests) and the browser, and it is exactly what the host browser will run in Phase 4: clients send `PlayerInput`, the host steps the sim and broadcasts snapshots. `PlayerInput` already matches the protocol in the master prompt.
+
+## Carrying model (src/sim/Simulation.ts → `applyCarrying`)
+
+- The chair is **one dynamic rigid body** (poles, seat, backrest and legs as compound colliders). Grandma is extra mass and inertia, positioned so the centre of mass sits between the handles.
+- Each carrier has a **hand target** (just in front of their capsule, at hand height). A spring-damper pulls the handle toward it (`addForceAtPoint`), plus a share of the chair's weight. Springs scale with √(2/n), so 1–4 carriers feel similar.
+- Carriers are **tethered** back toward their handle (a velocity-level pull). This is how the chair drags people around and why pulling in opposite directions causes trouble.
+- A **self-levelling torque** (people instinctively keep the chair flat) keeps it carryable. Holding Q boosts it; high rage weakens it.
+- With teammates present, one carrier alone can't lift the chair: they hold their end low and wait.
+- Players and the chair don't collide with each other (collision layers), which avoids jitter between carriers and the handles.
+
+Stability note: explicit spring damping needs enough rotational inertia. The values in `src/config/tuning.ts` were found with the headless tests. If the chair starts spinning wildly after a tuning change, lower `cH`/`cV` or raise `grandmaInertia`.
+
+## Failure flow
+
+tilt > 15° → slip builds (wall impacts add slip too) → slip = 1 → **emergency window 1.6 s**: level the chair below 11° while the human holds Q → caught. Otherwise Grandma becomes her own rigid body and flies off → failure screen → R retries from the checkpoint, already carrying.
+
+## Files
+
+| Area | Files |
+|---|---|
+| Config | `config/tuning.ts` (every gameplay number) |
+| Core | `core/EventBus.ts`, `core/types.ts` |
+| Physics | `physics/PhysicsWorld.ts` (init, collision layers) |
+| Sim | `sim/Simulation.ts` |
+| Chair | `chair/BalanceSystem.ts`, `chair/GripSystem.ts` (pure functions) |
+| Grandma | `grandma/RageSystem.ts`, `grandma/DialogueSystem.ts` |
+| Players | `player/AIPlayerController.ts` |
+| Map | `maps/GrandmaHouse.ts` (pure data) |
+| Rendering | `rendering/Renderer.ts`, `rendering/Models.ts` (placeholder primitives) |
+| UI / input | `ui/HUD.ts`, `input/KeyboardInput.ts`, `index.html`, `styles/main.css` |
+| Dev | `dev/Autopilot.ts` (scripted player for tests and `?autopilot`) |
+
+The master prompt's folder layout was simplified for the prototype. Carrying lives inside `Simulation` until a second consumer needs it split out. The multiplayer, audio, platform and storage folders arrive with their phases.
