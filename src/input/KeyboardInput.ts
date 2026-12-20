@@ -18,7 +18,7 @@ export class KeyboardInput {
     window.addEventListener('keyup', (e) => this.down.delete(e.code));
     window.addEventListener('blur', () => this.down.clear());
     canvas.addEventListener('click', () => {
-      if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.()?.catch?.(() => {});
+      if (document.pointerLockElement !== canvas) try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* sandboxed frames may refuse pointer lock */ }
     });
     canvas.addEventListener('mousedown', () => (this.dragging = true));
     window.addEventListener('mouseup', () => (this.dragging = false));

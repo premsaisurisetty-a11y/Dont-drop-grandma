@@ -19,7 +19,7 @@ async function boot() {
     hud.show(null);
     if (sim.phase === 'ready') sim.start();
     else if (sim.phase === 'paused') sim.pause(false);
-    canvas.requestPointerLock?.()?.catch?.(() => {});
+    try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* sandboxed frames may refuse pointer lock */ }
   };
   const hud = new HUD(sim, {
     play,
