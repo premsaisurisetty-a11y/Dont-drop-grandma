@@ -424,7 +424,8 @@ async function boot() {
     if (match?.started) {
       const peers = match.slots.filter((s) => s.kind === 'human').length;
       const lat = match.hostId && !match.isHost() ? match.transport.latency(match.hostId) : null;
-      netBadge.textContent = `${match.isHost() ? '👑 Host' : '🌐 Online'} · ${peers} player${peers > 1 ? 's' : ''} · room ${match.code}${lat !== null ? ` · ${Math.round(lat)} ms` : ''}`;
+      const sync = match.isHost() ? `tx ${match.snapsSent}` : `rx ${match.snapsReceived}${match.snapsReceived === 0 ? ' (waiting)' : ''}`;
+      netBadge.textContent = `${match.isHost() ? '👑 Host' : '🌐 Online'} · ${peers} player${peers > 1 ? 's' : ''} · room ${match.code}${lat !== null ? ` · ${Math.round(lat)} ms` : ''} · ${sync}`;
     }
     renderer.render(alpha, dt);
     hud.update(dt, renderer.worldToScreen(renderer.grandmaHeadWorld), input.isDown('KeyQ') || touch.stabilise);

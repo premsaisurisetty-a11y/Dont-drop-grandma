@@ -40,6 +40,8 @@ export class MatchManager {
   hostId: string | null = null;
   code: string | null = null;
   bytesOut = 0;
+  snapsSent = 0;
+  snapsReceived = 0;
   private peerInputs = new Map<number, { seq: number; input: PlayerInput }>();
   private grabs = new Set<number>();
   private snaps: Snapshot[] = [];
@@ -181,6 +183,8 @@ export class MatchManager {
     this.slots.forEach((s, i) => s.peer && s.peer !== this.me && this.send({ t: 'WELCOME', v: PROTOCOL_VERSION, slot: i }, s.peer));
     this.mySlot = this.slots.findIndex((s) => s.peer === this.me);
     this.started = true;
+    this.tickCounter = 0;
+    this.snapsSent = 0;
     this.send({ t: 'START', slots: this.slots });
     this.enterGameAsHost(true);
     this.broadcastLobby();
@@ -214,7 +218,14 @@ export class MatchManager {
   /** Host: call after each sim.step(). */
   afterStep(): void {
     if (!this.isHost() || !this.started || this.humans < 2) return;
-    if (++this.tickCounter % NET.snapshotEveryTicks === 0) this.send({ t: 'SNAP', s: takeSnapshot(this.sim) }, undefined, false);
+    if (++this.tickCounter % NET.snapshotEveryTicks === 0) {
+      try {
+        this.send({ t: 'SNAP', s: takeSnapshot(this.sim) }, undefined, false);
+        this.snapsSent++;
+      } catch (e) {
+        this.cb.onError(`Sync error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
   }
 
   /** Host: a client asked for a retry/restart (from its failure/victory screen). */
@@ -259,7 +270,11 @@ export class MatchManager {
       }
     }
     if (this.renderTime >= latest.rt) a = b = latest;
-    applySnapshots(this.sim, a, b);
+    try {
+      applySnapshots(this.sim, a, b);
+    } catch (e) {
+      this.cb.onError(`Sync error: ${e instanceof Error ? e.message : String(e)}`);
+    }
     const span = b.rt - a.rt;
     return span > 0 ? Math.max(0, Math.min(1, (this.renderTime - a.rt) / span)) : 1;
   }
@@ -339,8 +354,12 @@ export class MatchManager {
   }
 
   private onMessage(peer: string, m: NetMessage): void {
-    if (this.isHost()) this.onHostMessage(peer, m);
-    else this.onClientMessage(peer, m);
+    try {
+      if (this.isHost()) this.onHostMessage(peer, m);
+      else this.onClientMessage(peer, m);
+    } catch (e) {
+      this.cb.onError(`Multiplayer error: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   private onHostMessage(peer: string, m: NetMessage): void {
@@ -408,6 +427,8 @@ export class MatchManager {
         this.slots = m.slots;
         this.started = true;
         this.snaps = [];
+        this.snapsReceived = 0;
+        this.tickCounter = 0;
         this.renderTime = -1;
         this.sim.remote = true;
         this.sim.localIndex = this.mySlot;
@@ -418,6 +439,7 @@ export class MatchManager {
       case 'SNAP':
         if (this.snaps.length && m.s.rt <= this.snaps[this.snaps.length - 1]!.rt) return;
         this.snaps.push(m.s);
+        this.snapsReceived++;
         while (this.snaps.length > 30) this.snaps.shift();
         break;
       case 'EVT':

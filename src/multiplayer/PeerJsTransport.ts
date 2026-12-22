@@ -9,6 +9,14 @@ const JOIN_TIMEOUT_MS = 20000;
 const PING_PREFIX = '\x00p:';
 const PONG_PREFIX = '\x00q:';
 
+const textDecoder = new TextDecoder();
+const decodeRaw = (raw: unknown): string | null => {
+  if (typeof raw === 'string') return raw;
+  if (raw instanceof ArrayBuffer) return textDecoder.decode(raw);
+  if (ArrayBuffer.isView(raw)) return textDecoder.decode(raw);
+  return null;
+};
+
 interface PeerEntry {
   conn: DataConnection;
   joined: boolean;
@@ -278,14 +286,15 @@ export class PeerJsTransport implements NetworkTransport {
     });
 
     conn.on('data', (raw) => {
-      if (typeof raw !== 'string') return;
-      if (raw.startsWith(PING_PREFIX)) {
-        const ts = raw.slice(PING_PREFIX.length);
-        if (conn.open) conn.send(PONG_PREFIX + ts);
+      const text = decodeRaw(raw);
+      if (text === null) return;
+      if (text.startsWith(PING_PREFIX)) {
+        const ts = text.slice(PING_PREFIX.length);
+        this.safeSend(conn, PONG_PREFIX + ts);
         return;
       }
-      if (raw.startsWith(PONG_PREFIX)) {
-        const sent = Number(raw.slice(PONG_PREFIX.length));
+      if (text.startsWith(PONG_PREFIX)) {
+        const sent = Number(text.slice(PONG_PREFIX.length));
         const current = this.peers.get(peerId);
         if (current && Number.isFinite(sent)) {
           const rtt = Math.max(0, performance.now() - sent);
@@ -293,7 +302,7 @@ export class PeerJsTransport implements NetworkTransport {
         }
         return;
       }
-      this.emitter.emit({ type: 'message', peer: peerId, reliable: true, data: raw });
+      this.emitter.emit({ type: 'message', peer: peerId, reliable: true, data: text });
     });
 
     conn.on('close', () => {
@@ -309,10 +318,19 @@ export class PeerJsTransport implements NetworkTransport {
     });
   }
 
+  private safeSend(conn: DataConnection, data: string): void {
+    if (!conn.open) return;
+    try {
+      conn.send(data);
+    } catch {
+      // DataChannel may be closing; close listener cleans up the peer entry.
+    }
+  }
+
   private send(data: string, to?: string): void {
     const targets = to ? [this.peers.get(to)] : [...this.peers.values()];
     for (const entry of targets) {
-      if (entry?.conn.open) entry.conn.send(data);
+      if (entry) this.safeSend(entry.conn, data);
     }
   }
 
@@ -321,7 +339,7 @@ export class PeerJsTransport implements NetworkTransport {
     this.pingTimer = window.setInterval(() => {
       const payload = PING_PREFIX + Math.round(performance.now());
       for (const entry of this.peers.values()) {
-        if (entry.conn.open) entry.conn.send(payload);
+        this.safeSend(entry.conn, payload);
       }
     }, 2000);
   }
