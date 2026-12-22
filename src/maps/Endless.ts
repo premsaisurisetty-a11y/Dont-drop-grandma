@@ -1,0 +1,360 @@
+import type { CheckpointDef, MoverDef, StaticBox, ZoneDef } from './GrandmaHouse';
+import type { Road } from './Neighborhood';
+
+/**
+ * ENDLESS MODE — a procedurally generated route that never ends.
+ *
+ * The route is cut into 24 m chunks along -Z. `generateChunk(seed, index)` is a pure function,
+ * so the host and every co-op client build the identical world from the same seed, and the
+ * simulation only keeps a few chunks around the chair loaded at any time.
+ *
+ * Each chunk = ground + fences + a checkpoint at its start + 1–2 obstacle templates
+ * picked from a pool that reuses the game's existing mechanics. Later chunks get more
+ * (and faster) obstacles.
+ */
+export const CHUNK_LEN = 24;
+export const ENDLESS_START_Z = 6; // chunk 0 begins here; the chair starts at z = 0
+export const ENDLESS_HALF = 9; // half width of the walkable corridor
+export const LOOK_AHEAD = 3; // chunks kept loaded in front of the chair
+export const LOOK_BEHIND = 1;
+export const ENDLESS_LIVES = 3; // drops allowed before the run is over
+
+export type TemplateKind = 'hurdle' | 'truck' | 'balls' | 'lamp' | 'milk' | 'doors' | 'ramp' | 'road' | 'slalom';
+
+export type WaitRule =
+  | { kind: 'sweep'; mover: string; min: number } // a sweeping hazard is far away and moving further
+  | { kind: 'band'; mover: string; min: number; max: number } // hazard just left the centre band
+  | { kind: 'doors'; mover: string; period: number; phase: number }
+  | { kind: 'road'; road: string };
+
+/** A point on the suggested line through the chunk (used by the autopilot and tests). */
+export interface PathPoint {
+  x: number;
+  z: number;
+  wait?: WaitRule;
+  sprint?: number;
+}
+
+export interface ChunkDef {
+  index: number;
+  z0: number; // start (larger z)
+  z1: number; // end
+  theme: Theme;
+  level: number; // 0..1 difficulty ramp
+  templates: TemplateKind[];
+  boxes: StaticBox[];
+  movers: MoverDef[];
+  cookies: { x: number; z: number; id: number }[];
+  hurdles: number[];
+  slippery: ZoneDef[];
+  roads: Road[];
+  checkpoint: CheckpointDef | null;
+  path: PathPoint[];
+  decor: { x: number; z: number; kind: 'tree' | 'bush' | 'lamp-post'; scale: number }[];
+}
+
+export interface Theme {
+  name: string;
+  ground: number;
+  path: number;
+  fence: number;
+}
+
+export const THEMES: Theme[] = [
+  { name: 'Garden Lane', ground: 0x86b46f, path: 0xe4bd90, fence: 0xc49665 },
+  { name: 'Maple Street', ground: 0x7fa66b, path: 0xd6c3a5, fence: 0xb07a4a },
+  { name: 'Pocket Park', ground: 0x6fae6a, path: 0xe8c69d, fence: 0x9c6b45 },
+  { name: 'Market Lane', ground: 0x9aa86f, path: 0xd9b69a, fence: 0x9a557e },
+  { name: 'Seaside Walk', ground: 0xd9c48f, path: 0xf2e3c2, fence: 0x5f9fb3 },
+];
+
+/** Seeded PRNG (mulberry32), one stream per (seed, chunk). */
+export function chunkRng(seed: number, index: number): () => number {
+  let a = (seed ^ Math.imul(index + 1, 0x9e3779b1)) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const chunkStart = (index: number) => ENDLESS_START_Z - index * CHUNK_LEN;
+export const chunkAt = (z: number) => Math.max(0, Math.floor((ENDLESS_START_Z - z) / CHUNK_LEN));
+export const distanceAt = (z: number) => Math.max(0, -z);
+
+/** Length (m, along the route) each template needs, approach space included. */
+export const TEMPLATE_LEN: Record<TemplateKind, number> = {
+  hurdle: 5,
+  truck: 9,
+  balls: 9.5,
+  lamp: 7,
+  milk: 7,
+  doors: 9.5,
+  ramp: 9,
+  road: 11.5,
+  slalom: 12,
+};
+
+const REGION_TOP = 5; // keep the first 5 m of a chunk clear for the checkpoint respawn
+const REGION_LEN = CHUNK_LEN - REGION_TOP - 0.5;
+
+interface Built {
+  boxes: StaticBox[];
+  movers: MoverDef[];
+  hurdles: number[];
+  slippery: ZoneDef[];
+  roads: Road[];
+  path: PathPoint[];
+  cookie: { x: number; z: number } | null;
+}
+
+/** One obstacle template, laid out from `zt` (its top edge) downwards. */
+function buildTemplate(kind: TemplateKind, zt: number, id: string, level: number, rng: () => number): Built {
+  const out: Built = { boxes: [], movers: [], hurdles: [], slippery: [], roads: [], path: [], cookie: null };
+  const side = rng() < 0.5 ? -1 : 1;
+  switch (kind) {
+    case 'hurdle': {
+      const z = zt - 2.5;
+      out.boxes.push({ name: `${id} baskets`, kind: 'hurdle', pos: [0, 0.2, z], half: [ENDLESS_HALF, 0.2, 0.25], color: 0xd98c3a });
+      out.hurdles.push(z);
+      out.path.push({ x: 0, z: zt - 0.3 }, { x: 0, z: zt - 5 });
+      out.cookie = { x: side * 2.5, z: zt - 4.6 };
+      break;
+    }
+    case 'truck': {
+      const z = zt - 4.5;
+      out.movers.push({
+        name: `${id} truck`,
+        model: 'truck',
+        shape: { box: [0.9, 0.45, 0.6] },
+        motion: { type: 'sweepX', z, y: 0.45, amp: 7.2, omega: 0.9 * (1 + 0.3 * level), phase: rng() * Math.PI * 2 },
+        knock: true,
+        color: 0xffcf3a,
+      });
+      out.path.push({ x: 0, z: zt - 0.2, wait: { kind: 'sweep', mover: `${id} truck`, min: 2.2 }, sprint: 2.2 }, { x: 0, z: zt - 9 });
+      break;
+    }
+    case 'balls': {
+      const omega = 1.3 * (1 + 0.15 * level);
+      const phase = rng() * Math.PI * 2;
+      for (const [n, dz, ph, color] of [
+        ['A', -3.75, 0, 0xff6b6b],
+        ['B', -5.25, Math.PI, 0x4dabf7],
+      ] as const)
+        out.movers.push({
+          name: `${id} ball${n}`,
+          model: 'ball',
+          shape: { ball: 0.45 },
+          motion: { type: 'sweepX', z: zt + dz, y: 0.45, amp: 7.8, omega, phase: phase + ph },
+          knock: true,
+          color,
+        });
+      out.path.push({ x: 0, z: zt - 0.2, wait: { kind: 'band', mover: `${id} ballA`, min: 1.6, max: 3.2 }, sprint: 1.8 }, { x: 0, z: zt - 9.5 });
+      break;
+    }
+    case 'lamp': {
+      const z = zt - 3.5;
+      out.movers.push({
+        name: `${id} lamp`,
+        model: 'lamp',
+        shape: { ball: 0.38 },
+        motion: { type: 'pendulum', pivot: [0, 3.3, z], length: 1.95, amp: 1.0, omega: 1.6 * (1 + 0.25 * level) },
+        knock: true,
+        color: 0xffe28a,
+      });
+      // a frame to hang it from
+      for (const s of [-1, 1]) out.boxes.push({ name: `${id} lamp post ${s}`, kind: 'decor', pos: [s * 4.6, 1.75, z], half: [0.08, 1.75, 0.08], color: 0x5a4a3a, collide: false });
+      out.boxes.push({ name: `${id} lamp beam`, kind: 'decor', pos: [0, 3.45, z], half: [4.7, 0.07, 0.07], color: 0x5a4a3a, collide: false });
+      out.path.push({ x: side * 3.5, z: zt - 0.2 }, { x: side * 3.5, z: zt - 7 });
+      out.cookie = { x: -side * 3.5, z };
+      break;
+    }
+    case 'milk': {
+      const half = 3 + level * 2;
+      out.slippery.push({ x0: -half, x1: half, z0: zt - 0.5, z1: zt - 6.5 });
+      out.boxes.push({ name: `${id} milk`, kind: 'puddle', pos: [0, 0.006, zt - 3.5], half: [half, 0.006, 3], color: 0xffffff, collide: false });
+      out.path.push({ x: 0, z: zt - 0.2 }, { x: 0, z: zt - 7 });
+      out.cookie = { x: 0, z: zt - 3.5 };
+      break;
+    }
+    case 'doors': {
+      const z = zt - 4.5;
+      const period = 5.5;
+      const phase = rng() * period;
+      for (const s of [-1, 1] as const) {
+        out.boxes.push({ name: `${id} gate wall ${s}`, kind: 'wall', pos: [s * 5.3, 1.25, z], half: [3.7, 1.25, 0.15], color: 0xd9f0e6 });
+        out.movers.push({
+          name: `${id} door${s < 0 ? 'L' : 'R'}`,
+          model: 'door',
+          shape: { box: [0.85, 1.25, 0.08] },
+          motion: { type: 'door', z, y: 1.25, side: s, closedX: s * 0.82, openX: s * 2.6, period, phase },
+          knock: false,
+          color: 0x7fc8f8,
+        });
+      }
+      out.path.push({ x: 0, z: zt - 0.2, wait: { kind: 'doors', mover: `${id} doorR`, period, phase }, sprint: 1.6 }, { x: 0, z: zt - 9.5 });
+      break;
+    }
+    case 'ramp': {
+      out.boxes.push(
+        { name: `${id} ramp up`, kind: 'ramp', pos: [0, -0.02, zt - 2], half: [ENDLESS_HALF, 0.2, 1.3], color: 0xb07a4a, rotX: 0.14 },
+        { name: `${id} landing`, kind: 'ramp', pos: [0, 0.16, zt - 4.5], half: [ENDLESS_HALF, 0.2, 1.3], color: 0xc48b55 },
+        { name: `${id} ramp down`, kind: 'ramp', pos: [0, -0.02, zt - 7], half: [ENDLESS_HALF, 0.2, 1.3], color: 0xb07a4a, rotX: -0.14 },
+      );
+      out.path.push({ x: 0, z: zt - 0.2 }, { x: 0, z: zt - 9 });
+      out.cookie = { x: side * 2.5, z: zt - 4.5 };
+      break;
+    }
+    case 'road': {
+      const z = zt - 5.75;
+      const speed = 3.8 + 2 * level;
+      const phase = rng() * 46;
+      const colors = [0xb94c3e, 0x348b83, 0xe3a33b, 0x526ab5, 0x8e5bb5];
+      const name = `${id} road`;
+      out.roads.push({
+        name,
+        z,
+        cars: ([1, -1] as const).map((direction, lane) => ({
+          name: `${name} car ${lane + 1}`,
+          model: 'car' as const,
+          shape: { box: [1.72, 0.63, 0.85] as [number, number, number] },
+          motion: { type: 'traffic' as const, z: z + direction * 1.58, y: 0.63, length: 46, direction, speed, phase: phase + lane * 2.4 },
+          knock: true,
+          color: colors[Math.floor(rng() * colors.length)]!,
+        })),
+      });
+      out.movers.push(...out.roads[0]!.cars);
+      out.path.push({ x: 0, z: zt - 0.2, wait: { kind: 'road', road: name }, sprint: 2.4 }, { x: 0, z: zt - 11.5 });
+      break;
+    }
+    case 'slalom': {
+      // a stall from one side, a planter from the other: weave through
+      out.boxes.push(
+        { name: `${id} stall`, kind: 'stall', pos: [side * 4.2, 0.58, zt - 3], half: [4.8, 0.58, 0.6], color: 0x9a557e },
+        { name: `${id} planter`, kind: 'planter', pos: [-side * 4.2, 0.4, zt - 8.5], half: [4.8, 0.4, 0.4], color: 0xc27855 },
+      );
+      out.path.push(
+        { x: -side * 3.4, z: zt - 0.6 },
+        { x: -side * 3.4, z: zt - 4.75 },
+        { x: side * 3.4, z: zt - 6.25 },
+        { x: side * 3.4, z: zt - 10.3 },
+        { x: 0, z: zt - 12 },
+      );
+      out.cookie = { x: -side * 3.4, z: zt - 2.2 };
+      break;
+    }
+  }
+  return out;
+}
+
+const POOL: { kind: TemplateKind; from: number; weight: number }[] = [
+  { kind: 'hurdle', from: 1, weight: 1 },
+  { kind: 'slalom', from: 1, weight: 1.2 },
+  { kind: 'truck', from: 2, weight: 1 },
+  { kind: 'milk', from: 2, weight: 0.8 },
+  { kind: 'ramp', from: 2, weight: 0.7 },
+  { kind: 'lamp', from: 3, weight: 0.9 },
+  { kind: 'balls', from: 4, weight: 0.9 },
+  { kind: 'road', from: 3, weight: 1.1 },
+  { kind: 'doors', from: 5, weight: 0.8 },
+];
+
+function pick(rng: () => number, index: number, maxLen: number, avoid: TemplateKind | null): TemplateKind | null {
+  const options = POOL.filter((p) => p.from <= index && TEMPLATE_LEN[p.kind] <= maxLen && p.kind !== avoid);
+  if (!options.length) return null;
+  let r = rng() * options.reduce((a, o) => a + o.weight, 0);
+  for (const o of options) if ((r -= o.weight) <= 0) return o.kind;
+  return options[options.length - 1]!.kind;
+}
+
+/** Pure: the full content of chunk `index` for a given run seed. */
+export function generateChunk(seed: number, index: number): ChunkDef {
+  const rng = chunkRng(seed, index);
+  const z0 = chunkStart(index);
+  const z1 = z0 - CHUNK_LEN;
+  const theme = THEMES[Math.floor(index / 4) % THEMES.length]!;
+  const level = Math.min(1, Math.max(0, (index - 1) / 24));
+  const chunk: ChunkDef = {
+    index, z0, z1, theme, level, templates: [],
+    boxes: [], movers: [], cookies: [], hurdles: [], slippery: [], roads: [], checkpoint: null, path: [], decor: [],
+  };
+  // ground, path and fences (chunk 0 also covers the area behind the start)
+  const top = index === 0 ? z0 + 1 : z0;
+  const len = top - z1;
+  chunk.boxes.push(
+    { name: `c${index} ground`, kind: 'grass', pos: [0, -0.5, (top + z1) / 2], half: [ENDLESS_HALF + 14, 0.5, len / 2], color: theme.ground },
+    { name: `c${index} path`, kind: 'paving', pos: [0, 0.008, (top + z1) / 2], half: [4.5, 0.009, len / 2], color: theme.path, collide: false },
+  );
+  for (const s of [-1, 1]) {
+    chunk.boxes.push(
+      { name: `c${index} boundary ${s}`, kind: 'boundary', pos: [s * (ENDLESS_HALF + 0.2), 1, (top + z1) / 2], half: [0.2, 1, len / 2], color: theme.fence },
+      { name: `c${index} fence ${s}`, kind: 'fence', pos: [s * (ENDLESS_HALF + 0.2), 0.5, (top + z1) / 2], half: [0.16, 0.5, len / 2], color: theme.fence, collide: false },
+    );
+  }
+  // scenery outside the fences
+  for (let i = 0; i < 6; i++) {
+    const s = i % 2 === 0 ? -1 : 1;
+    chunk.decor.push({
+      x: s * (ENDLESS_HALF + 2 + rng() * 6),
+      z: z0 - 2 - rng() * (CHUNK_LEN - 4),
+      kind: rng() < 0.6 ? 'tree' : rng() < 0.7 ? 'bush' : 'lamp-post',
+      scale: 0.8 + rng() * 0.5,
+    });
+  }
+
+  if (index === 0) {
+    chunk.boxes.push({ name: 'endless start wall', kind: 'wall', pos: [0, 1.5, z0 + 1.2], half: [ENDLESS_HALF + 0.4, 1.5, 0.2], color: 0xf6d6e0 });
+    chunk.path.push({ x: 0, z: -2 }, { x: 0, z: z1 - 1 });
+    chunk.cookies.push({ x: 0, z: -10, id: 0 });
+    return chunk;
+  }
+
+  const dist = Math.round(distanceAt(z0));
+  chunk.checkpoint = { z: z0 - 0.5, spawn: { x: 0, z: z0 - 2.4 }, name: `${theme.name} · ${dist} m` };
+  chunk.path.push({ x: 0, z: z0 - 2.4 });
+
+  // 1 or 2 obstacles, more often 2 as the run goes on
+  const kinds: TemplateKind[] = [];
+  const first = pick(rng, index, REGION_LEN, null)!;
+  kinds.push(first);
+  const remaining = REGION_LEN - TEMPLATE_LEN[first] - 0.5;
+  if (level > 0.15 && rng() < 0.25 + 0.75 * level) {
+    const second = pick(rng, index, remaining, first);
+    if (second) kinds.push(second);
+  }
+  const used = kinds.reduce((a, k) => a + TEMPLATE_LEN[k], 0) + (kinds.length - 1) * 0.5;
+  let zt = z0 - REGION_TOP - (REGION_LEN - used) / 2;
+  let cookieN = 0;
+  kinds.forEach((kind, n) => {
+    const b = buildTemplate(kind, zt, `c${index}t${n}`, level, rng);
+    chunk.boxes.push(...b.boxes);
+    chunk.movers.push(...b.movers.filter((m) => !b.roads.some((r) => r.cars.includes(m))));
+    chunk.roads.push(...b.roads);
+    for (const r of b.roads) chunk.movers.push(...r.cars);
+    chunk.hurdles.push(...b.hurdles);
+    chunk.slippery.push(...b.slippery);
+    chunk.path.push(...b.path);
+    if (b.cookie) chunk.cookies.push({ ...b.cookie, id: index * 4 + cookieN++ });
+    zt -= TEMPLATE_LEN[kind] + 0.5;
+  });
+  chunk.templates = kinds;
+  chunk.path.push({ x: 0, z: z1 - 1 });
+  return chunk;
+}
+
+/** Base level for endless mode: everything else streams in as chunks. */
+export const ENDLESS_LEVEL = {
+  name: 'Endless',
+  start: { x: 0, z: 0 },
+  // the first 20 m are obstacle-free, so the grab → carry → steady lessons run there too (no truck lesson)
+  livingRoom: { steadyStartZ: -2.2, truckApproachZ: -14, truckClearZ: -14, runner: [] as [number, number][] },
+  checkpoints: [] as CheckpointDef[],
+  roads: [] as Road[],
+  finishZ: -1e9,
+  hurdles: [] as number[],
+  slippery: [] as ZoneDef[],
+  cookies: [] as { x: number; z: number }[],
+  movers: [] as MoverDef[],
+  boxes: [] as StaticBox[],
+};

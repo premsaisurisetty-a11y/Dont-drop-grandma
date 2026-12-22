@@ -2,7 +2,28 @@ import * as THREE from 'three';
 import type { Simulation, SimPlayer, Tracked } from '../sim/Simulation';
 import type { StaticBox } from '../maps/GrandmaHouse';
 import { TUNING as T } from '../config/tuning';
-import { makeBall, makeChair, makeCookie, makeDoor, makeGrandma, makeLamp, makeLooseWig, makePlayer, makeTruck, type GrandmaModel, type PlayerModel } from './Models';
+import { makeBall, makeCar, makeChair, makeCookie, makeDoor, makeGrandma, makeLamp, makeLooseWig, makePlayer, makeTruck, type GrandmaModel, type PlayerModel } from './Models';
+import { NEIGHBORHOOD, ROAD_HALF_WIDTH, CROSSWALK_HALF_WIDTH } from '../maps/Neighborhood';
+import { crossingGap } from '../maps/Movers';
+import type { CheckpointDef, MoverDef } from '../maps/GrandmaHouse';
+import type { Road } from '../maps/Neighborhood';
+import type { ChunkDef } from '../maps/Endless';
+import { ENDLESS_HALF, distanceAt } from '../maps/Endless';
+import type { Cookie, MoverRuntime } from '../sim/Simulation';
+
+/** Free GPU memory of an object tree that is being thrown away. */
+function disposeTree(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+    for (const m of Array.isArray(mat) ? mat : mat ? [mat] : []) {
+      const map = (m as THREE.MeshBasicMaterial).map;
+      if (map) map.dispose();
+      m.dispose();
+    }
+  });
+}
 
 const _p = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -43,10 +64,15 @@ export class Renderer {
   private chair = makeChair();
   private grandma: GrandmaModel = makeGrandma();
   private players: PlayerModel[] = [];
-  private movers: { obj: THREE.Object3D; cord: THREE.Line | null }[] = [];
-  private cookies: THREE.Group[] = [];
+  private movers = new Map<MoverRuntime, { obj: THREE.Object3D; cord: THREE.Line | null }>();
+  private cookies = new Map<Cookie, THREE.Group>();
+  /** Everything that belongs to the current course (rebuilt when the course changes). */
+  private levelRoot = new THREE.Group();
+  private builtVersion = -1;
+  private chunkGroups = new Map<number, THREE.Group>();
   private looseWig = makeLooseWig();
-  private cpFlags: THREE.MeshStandardMaterial[] = [];
+  private cpFlags = new Map<CheckpointDef, THREE.MeshStandardMaterial>();
+  private crossingLights = new Map<Road, THREE.MeshBasicMaterial>();
   private handleMarkers: THREE.Mesh[] = [];
   readonly grandmaHeadWorld = new THREE.Vector3();
   private pixelRatioCap: number;
@@ -83,34 +109,12 @@ export class Renderer {
     this.scene.add(sun, sun.target);
     this.sun = sun;
 
-    for (const b of sim.level.boxes) this.scene.add(this.buildBox(b));
-    this.buildLivingRoomRunner();
-    this.buildDecor();
+    this.scene.add(this.levelRoot);
+    this.buildCourse();
 
     this.scene.add(this.chair);
     this.scene.add(this.grandma.root);
     this.syncPlayers();
-    for (const m of sim.movers) {
-      const d = m.def;
-      let obj: THREE.Object3D;
-      if (d.model === 'truck' && 'box' in d.shape) obj = makeTruck(d.shape.box);
-      else if (d.model === 'door' && 'box' in d.shape) obj = makeDoor(d.shape.box, d.color);
-      else if (d.model === 'lamp' && 'ball' in d.shape) obj = makeLamp(d.shape.ball, d.color);
-      else obj = makeBall('ball' in d.shape ? d.shape.ball : 0.4, d.color);
-      this.scene.add(obj);
-      let cord: THREE.Line | null = null;
-      if (d.motion.type === 'pendulum') {
-        cord = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x333333 }));
-        this.scene.add(cord);
-      }
-      this.movers.push({ obj, cord });
-    }
-    for (const c of sim.level.cookies) {
-      const m = makeCookie();
-      m.position.set(c.x, 0.55, c.z);
-      this.cookies.push(m);
-      this.scene.add(m);
-    }
     this.looseWig.visible = false;
     this.scene.add(this.looseWig);
 
@@ -124,7 +128,6 @@ export class Renderer {
       this.handleMarkers.push(m);
       this.scene.add(m);
     }
-    this.buildCheckpointAndFinish();
     window.addEventListener('resize', () => this.resize());
     this.resize();
   }
@@ -141,7 +144,7 @@ export class Renderer {
         : new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.85 });
     const box = new THREE.Mesh(new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2), m);
     box.receiveShadow = true;
-    box.castShadow = !['floor', 'wall', 'rug', 'puddle'].includes(b.kind);
+    box.castShadow = !['floor', 'wall', 'rug', 'puddle', 'grass', 'paving', 'fence'].includes(b.kind);
     g.add(box);
     if (b.kind === 'floor') {
       // floorboards
@@ -208,6 +211,33 @@ export class Renderer {
         g.add(pot);
       }
     }
+    if (b.kind === 'planter') {
+      const leaves = new THREE.MeshStandardMaterial({ color: 0x457c52 });
+      for (let i = 0; i < 6; i++) {
+        const plant = new THREE.Mesh(new THREE.IcosahedronGeometry(0.46, 0), leaves);
+        plant.position.set((i - 2.5) * hx / 3, hy + 0.22, 0);
+        plant.scale.set(1.3, 1 + (i % 3) * 0.23, 0.9);
+        plant.castShadow = true;
+        g.add(plant);
+      }
+    }
+    if (b.kind === 'stall') {
+      const wood = new THREE.MeshStandardMaterial({ color: 0x785044 });
+      const stripe = new THREE.MeshStandardMaterial({ color: 0xffedcc });
+      for (const x of [-hx + 0.13, hx - 0.13]) {
+        for (const z of [-hz + 0.15, hz - 0.15]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.13, 1.54, 0.13), wood);
+          post.position.set(x, hy + 0.72, z);
+          g.add(post);
+        }
+      }
+      for (let i = 0; i < 8; i++) {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(hx / 4 + 0.018, 0.16, hz * 2.15), i % 2 ? stripe : m);
+        panel.position.set((i - 3.5) * hx / 4, hy + 1.51, 0);
+        panel.castShadow = true;
+        g.add(panel);
+      }
+    }
     if (b.kind === 'puddle') {
       // a toppled milk carton at the edge of the spill
       const carton = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.55), new THREE.MeshStandardMaterial({ color: 0x5fa8ff }));
@@ -249,7 +279,7 @@ export class Renderer {
       geometry.computeVertexNormals();
       const rug = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 1 }));
       rug.receiveShadow = true;
-      this.scene.add(rug);
+      this.levelRoot.add(rug);
     }
 
     const chevron = new THREE.Shape();
@@ -269,7 +299,7 @@ export class Renderer {
       const arrow = new THREE.Mesh(geometry, stitch);
       arrow.position.set((fromX + toX) / 2, 0.023, (fromZ + toZ) / 2);
       arrow.rotation.y = Math.atan2(fromX - toX, fromZ - toZ);
-      this.scene.add(arrow);
+      this.levelRoot.add(arrow);
     }
   }
 
@@ -285,7 +315,7 @@ export class Renderer {
         const w = new THREE.Mesh(new THREE.PlaneGeometry(2, 1.1), pane);
         w.position.set(x, 1.9, z);
         w.rotation.y = x < 0 ? Math.PI / 2 : -Math.PI / 2;
-        this.scene.add(w);
+        this.levelRoot.add(w);
         if (z >= -18) {
           const frame = new THREE.Mesh(windowFrame, windowTrim);
           const upright = new THREE.Mesh(mullion, windowTrim);
@@ -298,11 +328,12 @@ export class Renderer {
     }
     // front door
     const door = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 0.12), new THREE.MeshStandardMaterial({ color: 0x3fae5a }));
-    door.position.set(0, 1.3, -73.95);
-    this.scene.add(door);
+    door.position.set(2.62, 1.3, -75.05);
+    door.rotation.y = Math.PI / 2;
+    this.levelRoot.add(door);
     const knob = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffd34d, metalness: 0.7 }));
-    knob.position.set(0.8, 1.2, -73.85);
-    this.scene.add(knob);
+    knob.position.set(2.53, 1.2, -75.83);
+    this.levelRoot.add(knob);
     // standing lamp near start
     const lamp = new THREE.Group();
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.8), new THREE.MeshStandardMaterial({ color: 0x555555 }));
@@ -311,7 +342,78 @@ export class Renderer {
     shade.position.y = 1.9;
     lamp.add(pole, shade);
     lamp.position.set(-5, 0, 2.5);
-    this.scene.add(lamp);
+    this.levelRoot.add(lamp);
+  }
+
+  private buildNeighborhood(parent: THREE.Object3D = this.levelRoot, roads: Road[] = this.sim.level.roads, scenery = true): void {
+    const asphalt = new THREE.MeshStandardMaterial({ color: 0x484e5c });
+    const white = new THREE.MeshBasicMaterial({ color: 0xfff2d6 });
+    const yellow = new THREE.MeshBasicMaterial({ color: 0xeab75a });
+    const post = new THREE.MeshStandardMaterial({ color: 0x323947 });
+    const surface = (width: number, depth: number, x: number, z: number, y: number, material: THREE.Material) => {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), material);
+      plane.rotation.x = -Math.PI / 2;
+      plane.position.set(x, y, z);
+      plane.receiveShadow = true;
+      parent.add(plane);
+    };
+    for (const road of roads) {
+      surface(48, ROAD_HALF_WIDTH * 2, 0, road.z, 0.021, asphalt);
+      for (const side of [-1, 1]) {
+        surface(48, 0.115, 0, road.z + side * (ROAD_HALF_WIDTH - 0.17), 0.025, white);
+        for (let x = 4.4; x < 23; x += 3) surface(1.5, 0.09, x * side, road.z, 0.025, yellow);
+      }
+      for (let i = -3; i <= 3; i++) surface(0.34, ROAD_HALF_WIDTH * 1.79, i * CROSSWALK_HALF_WIDTH / 3, road.z, 0.028, white);
+      const bulb = new THREE.MeshBasicMaterial({ color: 0xf25651 });
+      this.crossingLights.set(road, bulb);
+      for (const z of [road.z - 4.3, road.z + 4.3]) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 1.6, 8), post);
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.4, 0.27), post);
+        const light = new THREE.Mesh(new THREE.SphereGeometry(0.126, 10, 8), bulb);
+        pole.position.set(2.47, 0.8, z);
+        head.position.set(2.47, 1.64, z);
+        light.position.set(2.47, 1.66, z + 0.13);
+        parent.add(pole, head, light);
+      }
+    }
+    if (!scenery) return;
+    const bark = new THREE.MeshStandardMaterial({ color: 0x87684b });
+    const leaves = new THREE.MeshStandardMaterial({ color: 0x4e9466 });
+    const trunkGeometry = new THREE.CylinderGeometry(0.13, 0.22, 1.8, 7);
+    const leafGeometry = new THREE.IcosahedronGeometry(1.23, 1);
+    for (const z of [-82, -91, -113, -122, -133, -145, -173, -181, -202, -214]) {
+      for (const side of [-1, 1]) {
+        const x = side * (7.1 + (Math.abs(z) % 3) * 0.47);
+        const trunk = new THREE.Mesh(trunkGeometry, bark);
+        const crown = new THREE.Mesh(leafGeometry, leaves);
+        trunk.position.set(x, 0.9, z);
+        crown.position.set(x, 2.25, z);
+        crown.scale.y = 1.26;
+        crown.castShadow = true;
+        parent.add(trunk, crown);
+      }
+    }
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 512;
+    signCanvas.height = 128;
+    const ctx = signCanvas.getContext('2d')!;
+    ctx.fillStyle = '#42283d';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = '#f5c56b';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(11, 11, 490, 106);
+    ctx.fillStyle = '#fff0cf';
+    ctx.font = '900 60px system-ui';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('BINGO HALL', 256, 65);
+    const signTexture = new THREE.CanvasTexture(signCanvas);
+    signTexture.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.8), new THREE.MeshBasicMaterial({ map: signTexture }));
+    sign.position.set(0, 2.8, NEIGHBORHOOD.endZ + 0.1);
+    const doors = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.55, 0.12), new THREE.MeshStandardMaterial({ color: 0x664076 }));
+    doors.position.set(0, 1.275, NEIGHBORHOOD.endZ + 0.13);
+    parent.add(sign, doors);
   }
 
   private buildCheckpointAndFinish(): void {
@@ -320,20 +422,146 @@ export class Renderer {
       pole.position.set(-5.4, 1.1, cp.z);
       const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.55), new THREE.MeshStandardMaterial({ color: 0xff5e5e, side: THREE.DoubleSide }));
       flag.position.set(-4.92, 1.9, cp.z);
-      this.scene.add(pole, flag);
-      this.cpFlags.push(flag.material as THREE.MeshStandardMaterial);
+      this.levelRoot.add(pole, flag);
+      this.cpFlags.set(cp, flag.material as THREE.MeshStandardMaterial);
       const line = new THREE.Mesh(new THREE.PlaneGeometry(12, 0.25), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 }));
       line.rotation.x = -Math.PI / 2;
       line.position.set(0, 0.012, cp.z);
-      this.scene.add(line);
+      this.levelRoot.add(line);
     }
     const fin = new THREE.Mesh(
-      new THREE.PlaneGeometry(12, 74 + this.sim.level.finishZ),
+      new THREE.PlaneGeometry(8, this.sim.level.finishZ - NEIGHBORHOOD.endZ),
       new THREE.MeshBasicMaterial({ color: 0x7cff8a, transparent: true, opacity: 0.25 }),
     );
     fin.rotation.x = -Math.PI / 2;
-    fin.position.set(0, 0.015, (this.sim.level.finishZ - 74) / 2);
-    this.scene.add(fin);
+    fin.position.set(0, 0.029, (this.sim.level.finishZ + NEIGHBORHOOD.endZ) / 2);
+    this.levelRoot.add(fin);
+  }
+
+  private makeMover(d: MoverDef): { obj: THREE.Object3D; cord: THREE.Line | null } {
+    let obj: THREE.Object3D;
+    if (d.model === 'truck' && 'box' in d.shape) obj = makeTruck(d.shape.box);
+    else if (d.model === 'car') obj = makeCar(d.color);
+    else if (d.model === 'door' && 'box' in d.shape) obj = makeDoor(d.shape.box, d.color);
+    else if (d.model === 'lamp' && 'ball' in d.shape) obj = makeLamp(d.shape.ball, d.color);
+    else obj = makeBall('ball' in d.shape ? d.shape.ball : 0.4, d.color);
+    this.scene.add(obj);
+    let cord: THREE.Line | null = null;
+    if (d.motion.type === 'pendulum') {
+      cord = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x333333 }));
+      this.scene.add(cord);
+    }
+    return { obj, cord };
+  }
+
+  /** (Re)build the meshes of the current course. Endless chunks are added by syncCourse(). */
+  private buildCourse(): void {
+    for (const child of [...this.levelRoot.children]) {
+      this.levelRoot.remove(child);
+      disposeTree(child);
+    }
+    this.chunkGroups.clear();
+    this.cpFlags.clear();
+    this.crossingLights.clear();
+    const sim = this.sim;
+    if (sim.course === 'story') {
+      for (const b of sim.level.boxes) if (b.kind !== 'boundary') this.levelRoot.add(this.buildBox(b));
+      this.buildLivingRoomRunner();
+      this.buildDecor();
+      this.buildNeighborhood();
+      this.buildCheckpointAndFinish();
+      this.scene.background = new THREE.Color(0xfde3c8);
+      (this.scene.fog as THREE.Fog).color.set(0xfde3c8);
+    } else {
+      this.scene.background = new THREE.Color(0xbfe3f2);
+      (this.scene.fog as THREE.Fog).color.set(0xbfe3f2);
+    }
+    this.builtVersion = sim.levelVersion;
+  }
+
+  /** Rebuild after a course switch; add/remove endless chunk meshes as the sim streams them. */
+  private syncCourse(): void {
+    const sim = this.sim;
+    if (this.builtVersion !== sim.levelVersion) this.buildCourse();
+    if (sim.course !== 'endless') return;
+    for (const [idx, chunk] of sim.chunks) if (!this.chunkGroups.has(idx)) this.buildChunk(chunk);
+    for (const [idx, group] of this.chunkGroups)
+      if (!sim.chunks.has(idx)) {
+        this.levelRoot.remove(group);
+        disposeTree(group);
+        this.chunkGroups.delete(idx);
+        for (const [cp] of this.cpFlags) if (cp.z <= group.userData.z0 && cp.z > group.userData.z1) this.cpFlags.delete(cp);
+      }
+  }
+
+  private buildChunk(c: ChunkDef): void {
+    const g = new THREE.Group();
+    g.userData = { z0: c.z0, z1: c.z1 };
+    for (const b of c.boxes) if (b.kind !== 'boundary') g.add(this.buildBox(b));
+    if (c.roads.length) this.buildNeighborhood(g, c.roads, false);
+    // scenery outside the fences
+    const bark = new THREE.MeshStandardMaterial({ color: 0x87684b });
+    const leaves = new THREE.MeshStandardMaterial({ color: c.theme.name === 'Seaside Walk' ? 0x5aa37f : 0x4e9466 });
+    const metal = new THREE.MeshStandardMaterial({ color: 0x323947 });
+    const glow = new THREE.MeshBasicMaterial({ color: 0xfff2b0 });
+    for (const d of c.decor) {
+      const o = new THREE.Group();
+      o.position.set(d.x, 0, d.z);
+      o.scale.setScalar(d.scale);
+      if (d.kind === 'tree') {
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.22, 1.8, 7), bark);
+        trunk.position.y = 0.9;
+        const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.23, 1), leaves);
+        crown.position.y = 2.25;
+        crown.scale.y = 1.26;
+        crown.castShadow = true;
+        o.add(trunk, crown);
+      } else if (d.kind === 'bush') {
+        const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.75, 1), leaves);
+        bush.position.y = 0.45;
+        bush.scale.y = 0.7;
+        o.add(bush);
+      } else {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3, 8), metal);
+        pole.position.y = 1.5;
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), glow);
+        bulb.position.y = 3.05;
+        o.add(pole, bulb);
+      }
+      g.add(o);
+    }
+    // checkpoint flag + distance board
+    if (c.checkpoint) {
+      const cp = c.checkpoint;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.2), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+      pole.position.set(-(ENDLESS_HALF - 0.6), 1.1, cp.z);
+      const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.55), new THREE.MeshStandardMaterial({ color: 0xff5e5e, side: THREE.DoubleSide }));
+      flag.position.set(-(ENDLESS_HALF - 1.08), 1.9, cp.z);
+      const line = new THREE.Mesh(new THREE.PlaneGeometry(ENDLESS_HALF * 2, 0.25), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 }));
+      line.rotation.x = -Math.PI / 2;
+      line.position.set(0, 0.03, cp.z);
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 96;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#2b1840';
+      ctx.fillRect(0, 0, 256, 96);
+      ctx.fillStyle = '#ffd34d';
+      ctx.font = '900 54px system-ui';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${Math.round(distanceAt(c.z0))} m`, 128, 50);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.6), new THREE.MeshBasicMaterial({ map: tex }));
+      board.position.set(ENDLESS_HALF - 0.9, 1.7, cp.z);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.4), metal);
+      post.position.set(ENDLESS_HALF - 0.9, 0.7, cp.z - 0.02);
+      g.add(pole, flag, line, board, post);
+      this.cpFlags.set(cp, flag.material as THREE.MeshStandardMaterial);
+    }
+    this.levelRoot.add(g);
+    this.chunkGroups.set(c.index, g);
   }
 
   /** Keep previously used carriers around when the selected team size changes. */
@@ -390,9 +618,18 @@ export class Renderer {
     this.syncPlayers();
     sim.players.forEach((p, i) => this.updatePlayer(p, this.players[i]!, alpha));
 
-    // moving hazards
-    sim.movers.forEach((m, i) => {
-      const r = this.movers[i]!;
+    // course + endless chunks
+    this.syncCourse();
+
+    // moving hazards (created/removed as endless chunks stream in and out)
+    const liveMovers = new Set<MoverRuntime>();
+    sim.movers.forEach((m) => {
+      liveMovers.add(m);
+      let r = this.movers.get(m);
+      if (!r) {
+        r = this.makeMover(m.def);
+        this.movers.set(m, r);
+      }
       lerpTrack(m.track, alpha, _p, _q);
       r.obj.position.copy(_p);
       r.obj.quaternion.copy(_q);
@@ -405,13 +642,37 @@ export class Renderer {
         pos.needsUpdate = true;
       }
     });
+    for (const [m, r] of this.movers)
+      if (!liveMovers.has(m)) {
+        this.scene.remove(r.obj);
+        disposeTree(r.obj);
+        if (r.cord) {
+          this.scene.remove(r.cord);
+          disposeTree(r.cord);
+        }
+        this.movers.delete(m);
+      }
     // cookies spin and bob until collected
+    const liveCookies = new Set<Cookie>();
     sim.cookies.forEach((c, i) => {
-      const m = this.cookies[i]!;
+      liveCookies.add(c);
+      let m = this.cookies.get(c);
+      if (!m) {
+        m = makeCookie();
+        m.position.set(c.x, 0.55, c.z);
+        this.scene.add(m);
+        this.cookies.set(c, m);
+      }
       m.visible = !c.taken;
       m.rotation.y = this.t * 2 + i;
       m.position.y = 0.6 + Math.sin(this.t * 3 + i) * 0.08;
     });
+    for (const [c, m] of this.cookies)
+      if (!liveCookies.has(c)) {
+        this.scene.remove(m);
+        disposeTree(m);
+        this.cookies.delete(c);
+      }
     // flying wig
     const w = sim.wig;
     this.grandma.wig.visible = w.on;
@@ -435,7 +696,13 @@ export class Renderer {
       const s = 1 + Math.sin(this.t * 6) * 0.15;
       m.scale.set(s, s, s);
     });
-    this.cpFlags.forEach((f, i) => f.color.setHex(sim.checkpointIndex >= i ? 0x4cd964 : 0xff5e5e));
+    for (const [cp, f] of this.cpFlags) f.color.setHex(sim.level.checkpoints.indexOf(cp) <= sim.checkpointIndex ? 0x4cd964 : 0xff5e5e);
+    for (const road of sim.level.roads) {
+      const light = this.crossingLights.get(road);
+      if (!light) continue;
+      const clear = crossingGap(road, sim.moverTime, sim.trafficScale) >= T.traffic.crossingSeconds;
+      light.color.setHex(clear ? 0x62ea8e : 0xf25651);
+    }
 
     this.updateCamera(dt);
     // shadow camera follows the action
@@ -575,9 +842,14 @@ export class Renderer {
       Math.cos(this.camYaw) * Math.cos(this.camPitch) * dist,
     );
     const desired = target.clone().add(off);
-    // keep the camera inside the room
-    desired.x = Math.max(-5.6, Math.min(5.6, desired.x));
-    desired.z = Math.max(-73.4, Math.min(3.6, desired.z));
+    if (this.sim.course === 'endless') {
+      desired.x = THREE.MathUtils.clamp(desired.x, -(ENDLESS_HALF - 0.4), ENDLESS_HALF - 0.4);
+      desired.z = Math.min(desired.z, 6.6);
+    } else {
+      const cameraWidth = pp.z > NEIGHBORHOOD.startZ ? 5.6 : NEIGHBORHOOD.halfWidth - 0.4;
+      desired.x = THREE.MathUtils.clamp(desired.x, -cameraWidth, cameraWidth);
+      desired.z = THREE.MathUtils.clamp(desired.z, NEIGHBORHOOD.endZ + 0.6, 3.6);
+    }
     const k = 1 - Math.exp(-dt * 8);
     this.camPos.lerp(desired, k);
     this.camLook.lerp(target, k);

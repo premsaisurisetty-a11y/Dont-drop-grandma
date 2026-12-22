@@ -62,6 +62,8 @@ export interface RunStats {
   catches: number;
   wigRescues: number;
   teamSize: number;
+  distance?: number;
+  course?: 'story' | 'endless';
 }
 
 export type GameEvents = {
@@ -78,6 +80,8 @@ export type GameEvents = {
   knockback: { playerId: number };
   dialogue: { text: string; key: string };
   team: { size: number };
+  course: { mode: 'story' | 'endless'; seed: number };
+  runOver: RunStats;
   wig: { state: 'off' | 'back' | 'rescued' | 'lost' };
   surprise: { kind: string };
   tantrum: Record<string, never>;

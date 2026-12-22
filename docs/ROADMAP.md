@@ -27,6 +27,9 @@
 - [x] 6+ obstacles: slalom, toy truck, sliding doors, spilled milk, swinging lamp, ramp, rolling balls, hurdle
 - [x] Three rooms, two checkpoints, eight cookies
 - [x] Living-room runner and contextual grab, carry, and steady lessons before the toy truck
+- [x] Extend the route through the garden, two traffic crossings, park, market, and bingo plaza
+- [x] Easy, Normal, and Hard change traffic speed and emergency catch time. The co-op host selects the difficulty.
+- [ ] Playtest traffic timing with two players on separate networks and on real phones
 - [x] Audio: synthesised SFX, Grandma's voice babble, music loop, volume sliders and mute
 - [x] Grandma's surprise moves with warnings
 - [x] Wig rescue, cookies
@@ -40,10 +43,23 @@
 - [x] Compact HUD for short and narrow screens
 - [ ] Test on real phones (Android Chrome, iOS Safari) and measure FPS
 
-## Phase 4 — Online multiplayer (next) — Online multiplayer
-- [ ] Verify Poki Netlib's current API in the official docs before writing `NetlibTransport`
-- [ ] `NetworkTransport` abstraction, host runs `Simulation`, clients send `PlayerInput`
-- [ ] 20 Hz snapshots, client interpolation, latency test harness
+## Phase 4 — Online multiplayer ✅ (needs a real-network playtest)
+- [x] Netlib API checked against @poki/netlib 0.0.21's type definitions and Poki's docs
+- [x] `NetworkTransport` abstraction: Netlib (Poki build), PeerJS (default web build), Cloudflare Worker WebSocket relay (`VITE_RELAY_URL`), local BroadcastChannel test network
+- [x] Rooms with codes and invite links, Quick Play, ready/start, team size with bot fill, host-chosen difficulty
+- [x] Host-authoritative sim; clients send inputs (30 Hz) and receive snapshots (20 Hz) with 100 ms interpolation
+- [x] Disconnects: bot replacement, drop-in joining, host migration from the last checkpoint
+- [ ] Playtest over the real internet (two PCs, or a PC and a phone)
+- [ ] Client-side prediction for your own character, if playtests show input lag
+
+## Endless mode ✅
+- [x] Seeded chunk generator (24 m chunks, 9 obstacle templates, rising difficulty), pure and deterministic
+- [x] Chunks stream in ahead and out behind (sim colliders + renderer meshes); world size stays bounded
+- [x] Checkpoint and distance board per chunk, 3 lives, run-over screen, NEW RUN with a fresh seed
+- [x] Best distance per difficulty, Marathon Gran / Ultra Gran achievements
+- [x] Co-op: host picks the route; clients generate the same chunks from the host's seed
+- [x] Tests: generator, streaming, ~1 km autopilot runs on Normal and Hard, co-op chunk sync, browser test
+- [ ] Human playtests: is the difficulty ramp right? (tune `generateChunk` in `src/maps/Endless.ts`)
 
 ## Later phases (5–9)
 Visual polish (Blender GLBs) · production testing · Poki SDK and ads · Roblox port.

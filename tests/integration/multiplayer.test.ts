@@ -50,9 +50,11 @@ describe('multiplayer (host-authoritative over an in-memory transport)', () => {
     const B = await makePeer(hub);
     const code = await A.mm.hostRoom();
     await B.mm.joinRoom(code);
+    A.mm.setDifficulty('hard');
     hub.flush();
     expect(A.mm.slots.length).toBe(2);
     expect(B.mm.mySlot).toBe(1);
+    expect(B.sim.difficulty).toBe('hard');
     A.mm.startGame(); // B not ready yet
     expect(A.mm.started).toBe(false);
     B.mm.setReady(true);
@@ -60,6 +62,7 @@ describe('multiplayer (host-authoritative over an in-memory transport)', () => {
     A.mm.startGame();
     hub.flush();
     expect(B.mm.started).toBe(true);
+    expect(B.sim.trafficScale).toBe(A.sim.trafficScale);
     expect(B.sim.remote).toBe(true);
     expect(A.sim.players.length).toBe(2);
     expect(A.sim.players.every((p) => !p.isAI)).toBe(true); // two humans, no bots (team size 2)
@@ -193,4 +196,32 @@ describe('multiplayer (host-authoritative over an in-memory transport)', () => {
     expect(A.sim.grandma.fallen).toBe(false);
     expect(Math.abs(B.sim.chairTrack.p.z - A.sim.chair.translation().z)).toBeLessThan(1.5);
   });
+
+  it('endless co-op: the client generates the same chunks from the host seed', async () => {
+    const hub = new MemoryHub();
+    const A = await makePeer(hub);
+    const B = await makePeer(hub);
+    const code = await A.mm.hostRoom();
+    A.mm.setCourse('endless');
+    await B.mm.joinRoom(code);
+    hub.flush();
+    expect(B.sim.course).toBe('endless');
+    B.mm.setReady(true);
+    hub.flush();
+    A.mm.startGame();
+    hub.flush();
+    for (let f = 0; f < 30 * 60; f++) frame(hub, [A, B], () => ({ moveZ: -1, stabilise: true }));
+    expect(B.sim.seed).toBe(A.sim.seed);
+    expect(A.sim.distance).toBeGreaterThan(24);
+    const keys = (sim: Simulation) => [...sim.chunks.keys()].sort((x, y) => x - y).join(',');
+    // the client renders slightly in the past, so allow its window to lag by one chunk
+    const ka = [...A.sim.chunks.keys()];
+    const kb = [...B.sim.chunks.keys()];
+    expect(kb.filter((k) => ka.includes(k)).length).toBeGreaterThanOrEqual(Math.min(ka.length, kb.length) - 1);
+    const first = Math.max(Math.min(...ka), Math.min(...kb));
+    expect(JSON.stringify(B.sim.chunks.get(first)!.templates)).toBe(JSON.stringify(A.sim.chunks.get(first)!.templates));
+    expect(B.sim.movers.length).toBeGreaterThan(0);
+    expect(Math.abs(B.sim.distance - A.sim.distance)).toBeLessThan(3);
+    void keys;
+  }, 60_000);
 });

@@ -355,6 +355,33 @@ export function makeTruck(half: [number, number, number]): THREE.Group {
   return g;
 }
 
+/** A neighborhood traffic car, with its nose along +X. */
+export function makeCar(color: number): THREE.Group {
+  const car = new THREE.Group();
+  const paint = mat(color, { roughness: 0.42 });
+  const glass = mat(0x41647a, { roughness: 0.22 });
+  const rubber = mat(0x272a34);
+  const chrome = mat(0xd8d6cb);
+  const headlight = new THREE.MeshBasicMaterial({ color: 0xffedab });
+  const taillight = new THREE.MeshBasicMaterial({ color: 0xe85451 });
+  car.add(mesh(new THREE.BoxGeometry(3.38, 0.57, 1.5), paint, 0, -0.14, 0));
+  car.add(mesh(new THREE.BoxGeometry(1.63, 0.53, 1.27), glass, -0.27, 0.36, 0));
+  car.add(mesh(new THREE.BoxGeometry(1.54, 0.1, 1.33), paint, -0.28, 0.65, 0));
+  for (const x of [-1.04, 1.04]) {
+    for (const z of [-0.7, 0.7]) {
+      const wheel = mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.2, 12), rubber, x, -0.31, z);
+      wheel.rotation.x = Math.PI / 2;
+      car.add(wheel, mesh(new THREE.SphereGeometry(0.115, 10, 8), chrome, x, -0.31, z * 1.15));
+    }
+  }
+  for (const z of [-0.49, 0.49]) {
+    car.add(mesh(new THREE.BoxGeometry(0.06, 0.15, 0.29), headlight, 1.7, -0.055, z));
+    car.add(mesh(new THREE.BoxGeometry(0.06, 0.14, 0.27), taillight, -1.7, -0.055, z));
+  }
+  batchCharacterParts(car);
+  return car;
+}
+
 export function makeDoor(half: [number, number, number], color: number): THREE.Group {
   const g = new THREE.Group();
   const [hx, hy, hz] = half;

@@ -46,3 +46,7 @@ Clients buffer snapshots and render **100 ms in the past**, interpolating betwee
 
 ## Testing without the internet
 `?net=local` swaps Netlib for `LocalTransport` (BroadcastChannel between tabs on the same machine). `&lag=120&loss=0.1` simulates a bad connection. `tests/e2e/multiplayer.py` drives two windows through the whole flow, and `tests/integration/multiplayer.test.ts` covers the protocol in Node with an in-memory hub (including 20% packet loss).
+
+## Endless mode fields (added)
+- `LOBBY` / `START` carry `course` (`story` | `endless`); the host chooses it in the lobby.
+- `SNAP` carries `co` (course), `sd` (seed), `ds` (distance), `ro` (run over), `cc` (cookies collected) and `ck` as a **list of collected cookie ids** (it was a bitmask, which couldn't cover streamed cookies). A client whose course or seed differs from the snapshot switches to it, then streams the same chunks locally.

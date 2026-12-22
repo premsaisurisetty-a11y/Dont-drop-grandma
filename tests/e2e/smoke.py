@@ -43,6 +43,8 @@ with sync_playwright() as p:
     # ── 1. boot + keyboard play ──
     page.goto(f'http://127.0.0.1:{PORT}/index.html')
     page.wait_for_function('window.__ddg !== undefined', timeout=30000)
+    page.select_option('#route', 'story')  # Endless is the default; this test covers the story route
+    page.wait_for_timeout(300)
     page.wait_for_timeout(800)
     shot(page, '01_title')
     page.click('#btn-play')
@@ -78,7 +80,7 @@ with sync_playwright() as p:
     page.click('#btn-play')
     t0 = time.time(); shots = {7: '05_slalom', 15.5: '06_truck', 19.5: '07_doors', 21.5: '08_milk', 24.5: '09_lamp', 28.5: '10_balls', 30.6: '11_hurdle'}
     won = False
-    while time.time() - t0 < 150:
+    while time.time() - t0 < 240:
         page.wait_for_timeout(500)
         s = state(page)
         for k in list(shots):
@@ -132,6 +134,8 @@ with sync_playwright() as p:
     ph.on('console', lambda m: m.type == 'error' and errors.append(m.text))
     ph.goto(f'http://127.0.0.1:{PORT}/index.html')
     ph.wait_for_function('window.__ddg !== undefined', timeout=30000)
+    ph.select_option('#route', 'story')  # the touch lessons below are the story route's living room
+    ph.wait_for_timeout(300)
     ph.evaluate("() => window.__ddg.sim.setAiCount(1)")
     ph.tap('#btn-play')
     ph.get_by_text('Tap GRAB at a glowing handle', exact=True).wait_for()

@@ -1,6 +1,7 @@
 import { emptyInput, type GameEvents, type PlayerInput } from '../core/types';
 import { COLOUR_NAMES, type RosterSlot, type Simulation } from '../sim/Simulation';
 import { NET } from '../config/network';
+import { isDifficulty, type Difficulty } from '../config/difficulty';
 import { decode, encode, packButtons, PROTOCOL_VERSION, unpackButtons, type LobbySlot, type NetMessage, type Snapshot } from './NetworkProtocol';
 import type { NetworkTransport, TransportEvent } from './NetworkTransport';
 import { applySnapshots, takeSnapshot } from './Snapshot';
@@ -17,7 +18,7 @@ export interface MatchCallbacks {
 /** Sim events the host relays to clients so their HUD and audio react identically. */
 const FORWARDED: (keyof GameEvents)[] = [
   'grab', 'release', 'checkpoint', 'impact', 'emergency', 'caught', 'fall', 'failed', 'won',
-  'restart', 'knockback', 'dialogue', 'wig', 'surprise', 'tantrum', 'slipperHit', 'cookie',
+  'restart', 'knockback', 'dialogue', 'wig', 'surprise', 'tantrum', 'slipperHit', 'cookie', 'runOver',
 ];
 
 const botName = (slot: number) => `${COLOUR_NAMES[slot]} Bot`;
@@ -158,7 +159,7 @@ export class MatchManager {
   }
 
   private broadcastLobby(): void {
-    this.send({ t: 'LOBBY', slots: this.slots, teamSize: this.teamSize, started: this.started });
+    this.send({ t: 'LOBBY', slots: this.slots, teamSize: this.teamSize, started: this.started, difficulty: this.sim.difficulty, course: this.sim.course });
     this.cb.onLobby();
   }
 
@@ -166,6 +167,19 @@ export class MatchManager {
   setTeamSize(n: number): void {
     if (!this.isHost()) return;
     this.teamSize = Math.max(2, Math.min(4, n));
+    this.broadcastLobby();
+  }
+
+  /** Host, in the lobby: Road to Bingo or Endless. */
+  setCourse(course: 'story' | 'endless'): void {
+    if (!this.isHost() || this.started) return;
+    this.sim.setCourse(course);
+    this.broadcastLobby();
+  }
+
+  setDifficulty(difficulty: Difficulty): void {
+    if (!this.isHost() || this.started) return;
+    this.sim.difficulty = difficulty;
     this.broadcastLobby();
   }
 
@@ -185,7 +199,7 @@ export class MatchManager {
     this.started = true;
     this.tickCounter = 0;
     this.snapsSent = 0;
-    this.send({ t: 'START', slots: this.slots });
+    this.send({ t: 'START', slots: this.slots, difficulty: this.sim.difficulty, course: this.sim.course });
     this.enterGameAsHost(true);
     this.broadcastLobby();
   }
@@ -376,7 +390,7 @@ export class MatchManager {
         this.send({ t: 'WELCOME', v: PROTOCOL_VERSION, slot: i }, peer);
         if (this.started) {
           this.sim.setRoster(this.rosterOf(this.slots));
-          this.send({ t: 'START', slots: this.slots }, peer);
+          this.send({ t: 'START', slots: this.slots, difficulty: this.sim.difficulty, course: this.sim.course }, peer);
           this.send({ t: 'TOAST', text: `${humanName(i)} joined!` });
           this.cb.onToast(`${humanName(i)} joined!`);
         }
@@ -409,6 +423,7 @@ export class MatchManager {
     if (peer !== this.hostId && m.t !== 'LOBBY') return;
     switch (m.t) {
       case 'WELCOME':
+        if (m.v !== PROTOCOL_VERSION) return this.cb.onError('Different game version — refresh the page');
         this.mySlot = m.slot;
         this.sim.localIndex = m.slot;
         this.cb.onLobby();
@@ -417,13 +432,18 @@ export class MatchManager {
         this.cb.onError(m.reason);
         break;
       case 'LOBBY':
-        if (peer !== this.hostId) return;
+        if (peer !== this.hostId || !isDifficulty(m.difficulty)) return;
+        this.sim.difficulty = m.difficulty;
+        if (m.course && m.course !== this.sim.course && !this.started) this.sim.setCourse(m.course);
         this.slots = m.slots;
         this.teamSize = m.teamSize;
         if (this.started) this.sim.setRoster(this.rosterOf(this.slots));
         this.cb.onLobby();
         break;
       case 'START':
+        if (!isDifficulty(m.difficulty)) return;
+        this.sim.difficulty = m.difficulty;
+        if (m.course && m.course !== this.sim.course) this.sim.setCourse(m.course); // the first snapshot brings the seed
         this.slots = m.slots;
         this.started = true;
         this.snaps = [];

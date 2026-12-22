@@ -26,9 +26,10 @@ async function boot() {
   const params = new URLSearchParams(location.search);
   const progress = new ProgressManager();
   const [sim, poki] = await Promise.all([
-    Simulation.create({ aiTeammates: progress.data.aiTeammates }),
+    Simulation.create({ aiTeammates: progress.data.aiTeammates, course: progress.data.route, seed: Math.floor(Math.random() * 2 ** 31) + 1 }),
     initPoki(),
   ]);
+  sim.difficulty = progress.data.difficulty;
   const renderer = new Renderer(canvas, sim);
   const input = new KeyboardInput(canvas);
   const audio = new AudioManager(progress.data.volumes);
@@ -94,6 +95,8 @@ async function boot() {
     match = null;
     netBadge.classList.remove('visible');
     sim.setAiCount(progress.data.aiTeammates);
+    sim.difficulty = progress.data.difficulty;
+    if (sim.course !== progress.data.route) sim.setCourse(progress.data.route);
     sim.resetToMenu();
     touch.setVisible(false);
     hud.rebuildGrips();
@@ -218,6 +221,18 @@ async function boot() {
         progress.data.aiTeammates = ai;
         progress.save();
       },
+      setCourse: (course) => {
+        progress.data.route = course;
+        progress.save();
+        sim.setCourse(course, Math.floor(Math.random() * 2 ** 31) + 1);
+        sim.resetToMenu();
+        if (autopilot) autopilot = new Autopilot(sim);
+      },
+      setDifficulty: (difficulty) => {
+        sim.difficulty = difficulty;
+        progress.data.difficulty = difficulty;
+        progress.save();
+      },
       toggleMute: () => {
         audio.setVolumes({ muted: !audio.volumes.muted });
         hud.setMuted(audio.volumes.muted);
@@ -327,10 +342,16 @@ async function boot() {
     else if (key === 'dozeWarn') audio.play('snore');
     else audio.babble(text);
   });
+  ev.on('runOver', (s) => {
+    const { unlocked, newBest } = progress.recordEndless(s, sim.difficulty);
+    for (const a of unlocked) hud.queueAchievement(a);
+    if (unlocked.length) audio.play('achievement');
+    if (newBest) hud.showToast(`NEW BEST: ${s.distance} m!`);
+  });
   ev.on('won', (s) => {
     audio.play('win');
     touch.setVisible(false);
-    const { unlocked, newBest } = progress.recordWin(s);
+    const { unlocked, newBest } = progress.recordWin(s, sim.difficulty);
     hud.showVictory(s, unlocked, newBest);
   });
 

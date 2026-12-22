@@ -1,4 +1,4 @@
-# DON'T DROP GRANDMA! — Phases 1–4 (online co-op)
+# DON'T DROP GRANDMA! — Phases 1–4 (online co-op) + Endless mode
 
 *One Grandma. Four Idiots. Zero Coordination.*
 
@@ -9,12 +9,13 @@ A browser-first 3D co-op physics comedy. Carry Grandma's chair through her house
 ```bash
 npm install
 npm run dev            # http://localhost:5173  (add ?autopilot to watch a bot play)
-npm test               # 33 unit, physics and multiplayer tests (Vitest)
+npm test               # 46 unit, physics, multiplayer and endless tests (Vitest)
 npm run build          # type-check + production build → dist/
 npm run build:poki     # Poki SDK-enabled build → dist-poki/
 npm run build:single   # one self-contained HTML file → dist-single/index.html
 python3 tests/e2e/smoke.py --shots shots/        # browser test (needs `pip install playwright` + Chrome; run after npm run build)
 python3 tests/e2e/multiplayer.py --shots shots/  # two-window online test over the local test network
+python3 tests/e2e/endless.py --shots shots/      # endless mode: streaming, run over, new run, switching routes
 ```
 
 Node 22+ recommended. No accounts, servers or paid services.
@@ -47,9 +48,22 @@ Title screen → **PLAY WITH FRIENDS** → *Create room* (share the code or the 
 
 Details: `docs/NETWORK_PROTOCOL.md`.
 
-## The house
+## Road to Bingo
 
 **Living room:** furniture slalom, toy truck → ✔ checkpoint → **Kitchen:** automatic sliding doors, spilled milk, swinging ceiling lamp → ✔ checkpoint → **Hallway:** doorstep ramp, rolling beach balls, knitting-basket hurdle → front door. 8 cookies along the way.
+
+Continue from the front garden through **Maple Street**, **Pocket Park**, **Market Avenue**, and **Market Square** to the **Bingo Hall**. The full route is about 221 in-game meters with 8 checkpoints and 16 cookies. Cross at the marked crosswalks and wait for a gap in both lanes.
+
+**Easy** gives the team slower traffic and a longer emergency catch window. **Normal** is the default, and **Hard** speeds up traffic and shortens recovery. The co-op host sets the room difficulty. Route records are saved separately for each difficulty.
+
+## Endless mode
+
+Pick **Route → ♾ Endless** on the title screen (or in the co-op lobby). The road never ends: it's generated in 24 m chunks from a random seed, with 1–2 obstacles per chunk drawn from traffic crossings, stall-and-planter slaloms, toy trucks, rolling beach balls, swinging lamps, basket hurdles, spilled milk, sliding gates and ramp humps. Obstacles get denser and faster the further you go, on top of the Easy/Normal/Hard setting.
+
+- Every chunk starts with a checkpoint and a distance board.
+- You have **3 lives**: the third drop ends the run, and **NEW RUN** starts a fresh map with a new seed.
+- Your best distance is saved per difficulty. Two new achievements: *Marathon Gran* (500 m) and *Ultra Gran* (1,000 m).
+- Co-op works too: the host picks Endless, and every player builds the same map from the host's seed.
 
 ## Features
 

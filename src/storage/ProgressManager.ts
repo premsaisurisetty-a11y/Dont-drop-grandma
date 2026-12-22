@@ -1,5 +1,6 @@
 import type { RunStats } from '../core/types';
 import type { Volumes } from '../audio/AudioManager';
+import { isDifficulty, type Difficulty } from '../config/difficulty';
 
 export interface Achievement {
   id: string;
@@ -9,21 +10,27 @@ export interface Achievement {
 }
 
 export const ACHIEVEMENTS: Achievement[] = [
-  { id: 'first', name: 'First Delivery', desc: 'Get Grandma to the front door', icon: '📦' },
+  { id: 'first', name: 'First Delivery', desc: 'Get Grandma to the bingo hall', icon: '📦' },
   { id: 'favourite', name: "Grandma's Favourite", desc: 'Earn 3 stars', icon: '⭐' },
   { id: 'nodrop', name: 'No Drop Master', desc: 'Finish without a single drop', icon: '🧤' },
   { id: 'teamwork', name: 'Perfect Teamwork', desc: 'Teamwork score of 90+', icon: '🤝' },
   { id: 'hero', name: 'Emergency Hero', desc: 'Catch a slipping Grandma', icon: '🦸' },
   { id: 'wig', name: 'Wig Rescuer', desc: "Bring back Grandma's flying wig", icon: '💇' },
   { id: 'cookies', name: 'Cookie Collector', desc: 'Grab every cookie in one run', icon: '🍪' },
-  { id: 'speedy', name: 'Speedy Delivery', desc: 'Finish in under 45 seconds', icon: '⚡' },
+  { id: 'speedy', name: 'Speedy Delivery', desc: 'Finish the route in under 105 seconds', icon: '⚡' },
   { id: 'zen', name: 'Zero Rage Run', desc: 'Finish without Grandma getting annoyed (rage < 25)', icon: '😇' },
   { id: 'squad', name: 'Full Squad', desc: 'Finish with a team of four', icon: '👨‍👩‍👧‍👦' },
+  { id: 'marathon', name: 'Marathon Gran', desc: 'Carry Grandma 500 m in Endless', icon: '🏃' },
+  { id: 'ultra', name: 'Ultra Gran', desc: 'Carry Grandma 1,000 m in Endless', icon: '🏅' },
 ];
 
 export interface Progress {
-  bestTime: number | null;
-  bestStars: number;
+  difficulty: Difficulty;
+  routeRecords: Partial<Record<Difficulty, { time: number; stars: number }>>;
+  /** best Endless distance (m) per difficulty */
+  endlessRecords: Partial<Record<Difficulty, number>>;
+  /** chosen route; Endless is the default (stored under a new key so older saves don't pin the story route) */
+  route: 'story' | 'endless';
   totalCookies: number;
   deliveries: number;
   achievements: string[];
@@ -34,8 +41,10 @@ export interface Progress {
 const KEY = 'ddg.progress.v1';
 
 const defaults = (): Progress => ({
-  bestTime: null,
-  bestStars: 0,
+  difficulty: 'normal',
+  routeRecords: {},
+  endlessRecords: {},
+  route: 'endless',
   totalCookies: 0,
   deliveries: 0,
   achievements: [],
@@ -57,6 +66,10 @@ export class ProgressManager {
       const raw = localStorage.getItem(KEY);
       if (raw) this.data = { ...defaults(), ...JSON.parse(raw) };
       this.data.volumes = { ...defaults().volumes, ...this.data.volumes };
+      if (!isDifficulty(this.data.difficulty)) this.data.difficulty = 'normal';
+      this.data.routeRecords ??= {};
+      this.data.endlessRecords ??= {};
+      if (this.data.route !== 'story') this.data.route = 'endless';
     } catch {
       /* storage unavailable */
     }
@@ -80,20 +93,36 @@ export class ProgressManager {
     return a;
   }
 
+  /** Endless: records a finished run; returns new achievements and whether it beat the best distance. */
+  recordEndless(s: RunStats, difficulty: Difficulty): { unlocked: Achievement[]; newBest: boolean; best: number } {
+    const d = this.data;
+    const dist = s.distance ?? 0;
+    d.totalCookies += s.cookies;
+    const prev = d.endlessRecords[difficulty] ?? 0;
+    const newBest = dist > prev;
+    d.endlessRecords[difficulty] = Math.max(prev, dist);
+    const ids: string[] = [];
+    if (dist >= 500) ids.push('marathon');
+    if (dist >= 1000) ids.push('ultra');
+    const unlocked = ids.map((id) => this.unlock(id)).filter((a): a is Achievement => !!a);
+    this.save();
+    return { unlocked, newBest, best: d.endlessRecords[difficulty]! };
+  }
+
   /** Records a finished run; returns newly unlocked achievements and whether it's a new best time. */
-  recordWin(s: RunStats): { unlocked: Achievement[]; newBest: boolean } {
+  recordWin(s: RunStats, difficulty: Difficulty): { unlocked: Achievement[]; newBest: boolean } {
     const d = this.data;
     d.deliveries++;
     d.totalCookies += s.cookies;
-    d.bestStars = Math.max(d.bestStars, s.stars);
-    const newBest = d.bestTime === null || s.time < d.bestTime;
-    if (newBest) d.bestTime = s.time;
+    const record = d.routeRecords[difficulty];
+    const newBest = !record || s.time < record.time;
+    d.routeRecords[difficulty] = { time: Math.min(record?.time ?? s.time, s.time), stars: Math.max(record?.stars ?? 0, s.stars) };
     const ids: string[] = ['first'];
     if (s.stars === 3) ids.push('favourite');
     if (s.drops === 0) ids.push('nodrop');
     if (s.teamwork >= 90) ids.push('teamwork');
     if (s.cookies === s.cookiesTotal) ids.push('cookies');
-    if (s.time < 45) ids.push('speedy');
+    if (s.time < 105) ids.push('speedy');
     if (s.maxRage < 25) ids.push('zen');
     if (s.teamSize === 4) ids.push('squad');
     const unlocked = ids.map((id) => this.unlock(id)).filter((a): a is Achievement => !!a);

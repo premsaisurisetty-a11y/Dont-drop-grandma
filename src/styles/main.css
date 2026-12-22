@@ -40,6 +40,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #prompt { position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%) scale(0.9); max-width: min(92vw, 36rem); width: max-content; padding: 10px 18px; font-size: 20px; font-weight: 800; text-align: center; background: #2b1840; color: #fff; border-radius: 14px; opacity: 0; transition: opacity 0.2s, transform 0.2s; }
 #prompt.visible { opacity: 1; transform: translateX(-50%) scale(1); }
 #prompt b { color: #ffd34d; }
+.difficulty-picker { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 800; }
+.difficulty-picker select { border: 2px solid #2b1840; border-radius: 9px; padding: 4px 10px; font: inherit; color: inherit; background: #fff8e9; }
 #controls-hint { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 12px; font-weight: 700; color: rgba(43, 24, 64, 0.7); white-space: nowrap; }
 #prompt.visible[data-lesson]:not([data-lesson='']) ~ #controls-hint { visibility: hidden; }
 #hud:has(#prompt[data-lesson='steady'], #prompt[data-lesson='truck']) .balance-panel { outline: 3px solid #ffd34d; }
@@ -189,3 +191,11 @@ body.touch #btn-mute { display: none; }
 .slot.empty { opacity: 0.45; border-style: dashed; }
 #net-badge { position: absolute; bottom: 36px; left: 14px; font-size: 12px; font-weight: 800; background: rgba(255,255,255,0.8); border: 2px solid #2b1840; border-radius: 10px; padding: 3px 8px; display: none; }
 #net-badge.visible { display: block; }
+
+/* ── Endless mode ── */
+#distance { font-weight: 900; font-size: 22px; color: #8a4fc9; display: none; }
+#lives { font-size: 16px; letter-spacing: 1px; display: none; }
+body.endless #distance, body.endless #lives { display: inline; }
+body.endless #progress { display: none; }
+.fail-stats { font-weight: 800; font-size: 16px; color: #2b1840; min-height: 0; }
+.fail-stats b { color: #8a4fc9; }

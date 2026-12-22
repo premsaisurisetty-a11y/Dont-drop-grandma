@@ -21,7 +21,7 @@
         </div>
       </div>
       <div id="top-center" class="panel">
-        <div class="top-row"><span id="timer">0:00.0</span><span id="cookie-count">🍪 0/8</span></div>
+        <div class="top-row"><span id="timer">0:00.0</span><span id="distance"></span><span id="lives"></span><span id="cookie-count">🍪 0/8</span></div>
         <div id="progress"><div id="progress-fill"></div><span id="progress-door">🚪</span></div>
         <div id="room-name"></div>
       </div>
@@ -69,6 +69,12 @@
             <button class="chip" data-ai="3">👤🤖🤖🤖 Squad</button>
           </div>
         </div>
+        <label class="difficulty-picker" for="route">Route
+          <select id="route"><option value="endless" selected>♾ Endless</option><option value="story">Road to Bingo</option></select>
+        </label>
+        <label class="difficulty-picker" for="difficulty">Difficulty
+          <select id="difficulty"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select>
+        </label>
         <div class="howto keys-only">
           <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
           <div><kbd>E</kbd> Grab / release handle</div>
@@ -77,7 +83,7 @@
           <div><kbd>SHIFT</kbd> Sprint (drains grip)</div>
           <div><kbd>Mouse</kbd> / <kbd>←</kbd><kbd>→</kbd> Camera</div>
         </div>
-        <p class="goal">Carry Grandma through her house to the front door. Grab cookies, rescue her wig, and whatever you do… don't drop her.</p>
+        <p class="goal">Carry Grandma from her living room to bingo. Find the gaps in traffic, grab cookies, and whatever you do… don’t drop her.</p>
         <div class="play-row">
           <button id="btn-play" class="btn big">PLAY SOLO</button>
           <button id="btn-online" class="btn big alt">PLAY WITH FRIENDS</button>
@@ -106,6 +112,12 @@
         <div id="room-code" class="room-code">----</div>
         <button id="btn-copy" class="btn small-btn">📋 Copy invite link</button>
         <div id="room-slots" class="room-slots"></div>
+        <label class="difficulty-picker" for="room-route">Route
+          <select id="room-route"><option value="endless">♾ Endless</option><option value="story">Road to Bingo</option></select>
+        </label>
+        <label class="difficulty-picker" for="room-difficulty">Difficulty
+          <select id="room-difficulty"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select>
+        </label>
         <div id="room-team" class="team">
           <span class="label">TEAM SIZE (BOTS FILL THE REST)</span>
           <div class="chips" id="room-team-chips">
@@ -131,6 +143,7 @@
       <div class="card">
         <div class="fail-emoji">👵💨</div>
         <div id="fail-msg" class="headline">DELIVERY UNSUCCESSFUL!</div>
+        <div id="fail-stats" class="fail-stats"></div>
         <button id="btn-retry" class="btn big">RETRY FROM CHECKPOINT <small>[R]</small></button>
         <button id="btn-restart-fail" class="btn">Restart level</button>
       </div>

@@ -9,6 +9,7 @@ export const TUNING = {
   gravity: -20, // exaggerated for snappy cartoon jumps
 
   onboarding: { steadyHold: 0.3 },
+  traffic: { crossingSeconds: 3.9, previewDistance: 7 },
 
   player: {
     radius: 0.32,
@@ -108,7 +109,7 @@ export const TUNING = {
 
   cookies: { chairRadius: 1.3, playerRadius: 0.8, rage: -8 },
 
-  stars: { threeStarTime: 110 },
+  stars: { threeStarTime: 115 },
 } as const;
 
 export type HandleId = (typeof TUNING.chair.handles)[number]['id'];

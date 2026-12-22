@@ -1,9 +1,12 @@
+import { NEIGHBORHOOD, NEIGHBORHOOD_BOXES, NEIGHBORHOOD_CHECKPOINTS, NEIGHBORHOOD_COOKIES, NEIGHBORHOOD_ROADS } from './Neighborhood';
+
 /**
- * World 1: "Grandma's House" — living room → kitchen → hallway → front door.
+ * Grandma's house and the trip across the neighborhood to bingo.
  * The course runs along -Z. All box sizes are half-extents. Pure data:
  * the Simulation builds colliders from it, the Renderer builds placeholder meshes from it.
  */
-export type BoxKind = 'floor' | 'wall' | 'sofa' | 'shelf' | 'hurdle' | 'decor' | 'rug' | 'ramp' | 'counter' | 'puddle';
+export type BoxKind = 'floor' | 'wall' | 'sofa' | 'shelf' | 'hurdle' | 'decor' | 'rug' | 'ramp' | 'counter' | 'puddle'
+  | 'grass' | 'paving' | 'fence' | 'boundary' | 'planter' | 'stall';
 
 export interface StaticBox {
   name: string;
@@ -24,12 +27,13 @@ export interface CheckpointDef {
 /** Kinematic hazards. Their pose is a pure function of time (see maps/Movers.ts). */
 export type MoverMotion =
   | { type: 'sweepX'; z: number; y: number; amp: number; omega: number; phase?: number }
+  | { type: 'traffic'; z: number; y: number; length: number; speed: number; direction: -1 | 1; phase: number }
   | { type: 'door'; z: number; y: number; side: -1 | 1; closedX: number; openX: number; period: number; phase?: number }
   | { type: 'pendulum'; pivot: [number, number, number]; length: number; amp: number; omega: number };
 
 export interface MoverDef {
   name: string;
-  model: 'truck' | 'door' | 'lamp' | 'ball';
+  model: 'truck' | 'door' | 'lamp' | 'ball' | 'car';
   shape: { box: [number, number, number] } | { ball: number };
   motion: MoverMotion;
   knock: boolean; // knocks players over on contact
@@ -50,7 +54,7 @@ const KITCHEN_WALL = 0xd9f0e6;
 const HALL_WALL = 0xfff0c2;
 
 export const GRANDMA_HOUSE = {
-  name: "Grandma's House",
+  name: 'Road to Bingo',
   start: { x: 0, z: 0 },
   livingRoom: {
     steadyStartZ: -2.2,
@@ -61,8 +65,10 @@ export const GRANDMA_HOUSE = {
   checkpoints: [
     { z: -24, spawn: { x: 0, z: -25.2 }, name: 'Kitchen' },
     { z: -46, spawn: { x: 0, z: -47.5 }, name: 'Hallway' },
+    ...NEIGHBORHOOD_CHECKPOINTS,
   ] as CheckpointDef[],
-  finishZ: -70.5,
+  roads: NEIGHBORHOOD_ROADS,
+  finishZ: NEIGHBORHOOD.finishZ,
   hurdles: [-67] as number[],
   slippery: [{ x0: -3.2, x1: 3.2, z0: -31, z1: -35.5 }] as ZoneDef[],
   cookies: [
@@ -74,6 +80,7 @@ export const GRANDMA_HOUSE = {
     { x: 0, z: -54.7 },
     { x: -2, z: -63.5 },
     { x: 0, z: -69.5 },
+    ...NEIGHBORHOOD_COOKIES,
   ],
   movers: [
     {
@@ -124,9 +131,10 @@ export const GRANDMA_HOUSE = {
       knock: true,
       color: 0x4dabf7,
     },
+    ...NEIGHBORHOOD_ROADS.flatMap((road) => road.cars),
   ] as MoverDef[],
   boxes: [
-    { name: 'floor', kind: 'floor', pos: [0, -0.5, -35], half: [7, 0.5, 40], color: 0xe9c89b },
+    { name: 'floor', kind: 'floor', pos: [0, -0.5, -35], half: [7, 0.5, 39], color: 0xe9c89b },
     // outer walls (three colour bands = three rooms)
     { name: 'wallL1', kind: 'wall', pos: [-6.25, 1.5, -12], half: [0.25, 1.5, 16.5], color: WALL },
     { name: 'wallR1', kind: 'wall', pos: [6.25, 1.5, -12], half: [0.25, 1.5, 16.5], color: WALL },
@@ -135,7 +143,8 @@ export const GRANDMA_HOUSE = {
     { name: 'wallL3', kind: 'wall', pos: [-6.25, 1.5, -61], half: [0.25, 1.5, 13.5], color: HALL_WALL },
     { name: 'wallR3', kind: 'wall', pos: [6.25, 1.5, -61], half: [0.25, 1.5, 13.5], color: HALL_WALL },
     { name: 'wallBack', kind: 'wall', pos: [0, 1.5, 4.25], half: [6.5, 1.5, 0.25], color: WALL },
-    { name: 'wallFront', kind: 'wall', pos: [0, 1.5, -74.25], half: [6.5, 1.5, 0.25], color: HALL_WALL },
+    { name: 'porch wall left', kind: 'wall', pos: [-4.4, 1.5, -74], half: [1.6, 1.5, 0.23], color: HALL_WALL },
+    { name: 'porch wall right', kind: 'wall', pos: [4.4, 1.5, -74], half: [1.6, 1.5, 0.23], color: HALL_WALL },
 
     // ── Living room ──
     { name: 'sofa', kind: 'sofa', pos: [-2.7, 0.45, -8], half: [3.3, 0.45, 0.6], color: 0x6bbf9a },
@@ -159,6 +168,7 @@ export const GRANDMA_HOUSE = {
     // decorative, non-colliding
     { name: 'rug2', kind: 'rug', pos: [0, 0.005, -45], half: [3, 0.005, 1.6], color: 0x4a74c4, collide: false },
     { name: 'rug3', kind: 'rug', pos: [0, 0.005, -72], half: [3, 0.005, 1.8], color: 0x5fb35f, collide: false },
+    ...NEIGHBORHOOD_BOXES,
   ] as StaticBox[],
 };
 

@@ -19,7 +19,11 @@ import { DialogueSystem, type DialogueKey } from '../grandma/DialogueSystem';
 import { AIPlayerController } from '../player/AIPlayerController';
 import { moverPose } from '../maps/Movers';
 import type { MoverDef } from '../maps/GrandmaHouse';
+import { DIFFICULTIES, type Difficulty } from '../config/difficulty';
 import { GrandmaSurprises } from '../grandma/GrandmaSurprises';
+import { ENDLESS_LEVEL, ENDLESS_LIVES, LOOK_AHEAD, LOOK_BEHIND, chunkAt, distanceAt, generateChunk, type ChunkDef } from '../maps/Endless';
+
+export type CourseMode = 'story' | 'endless';
 
 type Body = InstanceType<typeof RAPIER.RigidBody>;
 type Collider = InstanceType<typeof RAPIER.Collider>;
@@ -54,6 +58,8 @@ export interface SimPlayer {
 }
 
 export interface MoverRuntime {
+  /** chunk index for endless-mode hazards; -1 for the fixed level */
+  chunk: number;
   def: MoverDef;
   body: Body;
   collider: Collider;
@@ -121,6 +127,16 @@ export interface SimOptions {
   aiTeammates?: number; // 0..3
   rng?: () => number;
   level?: LevelDef;
+  course?: CourseMode;
+  seed?: number;
+}
+
+export interface Cookie {
+  x: number;
+  z: number;
+  taken: boolean;
+  id: number;
+  chunk: number;
 }
 
 /**
@@ -131,8 +147,25 @@ export interface SimOptions {
 export class Simulation {
   readonly events = new EventBus<GameEvents>();
   readonly world: InstanceType<typeof RAPIER.World>;
-  readonly level: LevelDef;
+  /** The active course. Endless mode rewrites its arrays as chunks stream in and out. */
+  level!: LevelDef;
+  course: CourseMode = 'story';
+  seed = 1;
+  /** Bumped whenever the course is rebuilt (renderer rebuilds its level meshes). */
+  levelVersion = 0;
+  /** Loaded endless chunks by index. */
+  chunks = new Map<number, ChunkDef>();
+  private chunkBodies = new Map<number, Body[]>(); // -1 = fixed level
+  private seenCheckpoints = new Set<number>();
+  /** Endless: furthest distance reached this run (m). */
+  distance = 0;
+  /** Endless: out of lives — the next retry starts a fresh run. */
+  runOver = false;
   readonly rng: () => number;
+  difficulty: Difficulty = 'normal';
+
+  get trafficScale(): number { return DIFFICULTIES[this.difficulty].traffic; }
+  get emergencyWindow(): number { return T.balance.emergencyWindow * DIFFICULTIES[this.difficulty].recovery; }
 
   tick = 0;
   time = 0; // run timer (only advances while playing)
@@ -152,7 +185,7 @@ export class Simulation {
 
   movers: MoverRuntime[] = [];
   moverTime = 0;
-  cookies: { x: number; z: number; taken: boolean }[] = [];
+  cookies: Cookie[] = [];
   cookiesCollected = 0;
   surprises: GrandmaSurprises;
   wig: WigState = { on: true, body: null, track: null, timer: 0 };
@@ -184,7 +217,8 @@ export class Simulation {
 
   private constructor(opts: SimOptions) {
     this.rng = opts.rng ?? Math.random;
-    this.level = opts.level ?? GRANDMA_HOUSE;
+    this.customLevel = opts.level ?? null;
+    this.level = opts.course === 'endless' ? (ENDLESS_LEVEL as LevelDef) : (this.customLevel ?? GRANDMA_HOUSE);
     this.dialogue = new DialogueSystem(this.rng);
     this.surprises = new GrandmaSurprises(this.rng);
     this.world = new RAPIER.World({ x: 0, y: T.gravity, z: 0 });
@@ -203,9 +237,8 @@ export class Simulation {
       line: '',
       lineTimer: 0,
     };
-    this.buildLevel();
     this.buildChair();
-    this.resetCookies();
+    this.setCourse(opts.course ?? 'story', opts.seed ?? 1);
     this.players.push(this.makePlayer(0, PLAYER_NAMES[0]!, PLAYER_COLOURS[0]!, false));
     this.setAiCount(opts.aiTeammates ?? 1, false);
   }
@@ -263,27 +296,112 @@ export class Simulation {
     return { body, p, q, prevP: copyV(p), prevQ: copyQ(q) };
   }
 
-  private buildLevel(): void {
+  private customLevel: LevelDef | null = null;
+
+  /**
+   * Switch between the hand-built route and endless mode (also used to start a new endless run
+   * with a fresh seed). Removes every level body and rebuilds. Players and the chair are kept.
+   */
+  setCourse(mode: CourseMode, seed = this.seed): void {
+    for (const idx of [...this.chunkBodies.keys()]) this.removeContent(idx);
+    this.chunks.clear();
+    this.seenCheckpoints.clear();
+    this.course = mode;
+    this.seed = seed >>> 0;
+    const base = mode === 'endless' ? ENDLESS_LEVEL : (this.customLevel ?? GRANDMA_HOUSE);
+    this.level = {
+      ...base,
+      checkpoints: [...base.checkpoints],
+      roads: [...base.roads],
+      hurdles: [...base.hurdles],
+      slippery: [...base.slippery],
+      cookies: [...base.cookies],
+      movers: [...base.movers],
+      boxes: [...base.boxes],
+    } as LevelDef;
+    this.addContent(-1, base.boxes, base.movers);
+    this.cookies = [];
+    this.resetCookies();
+    this.distance = 0;
+    this.runOver = false;
+    this.levelVersion++;
+    if (mode === 'endless') this.streamCourse(this.chair ? this.chair.translation().z : base.start.z);
+    this.events.emit('course', { mode, seed: this.seed });
+  }
+
+  /**
+   * Endless: keep chunks [current - LOOK_BEHIND, current + LOOK_AHEAD] loaded around `z`.
+   * Pure function of (seed, chunk index), so clients call it too and get the same world.
+   */
+  streamCourse(z = this.chair.translation().z): void {
+    if (this.course !== 'endless') return;
+    const cur = chunkAt(z);
+    const lo = Math.max(0, cur - LOOK_BEHIND);
+    const hi = cur + LOOK_AHEAD;
+    let changed = false;
+    for (const idx of [...this.chunks.keys()])
+      if (idx < lo || idx > hi) {
+        this.removeContent(idx);
+        this.chunks.delete(idx);
+        changed = true;
+      }
+    for (let idx = lo; idx <= hi; idx++) {
+      if (this.chunks.has(idx)) continue;
+      const c = generateChunk(this.seed, idx);
+      this.chunks.set(idx, c);
+      this.addContent(idx, c.boxes, c.movers);
+      for (const k of c.cookies) this.cookies.push({ ...k, taken: false, chunk: idx });
+      if (c.checkpoint && !this.seenCheckpoints.has(idx)) {
+        this.seenCheckpoints.add(idx);
+        this.level.checkpoints.push(c.checkpoint);
+        this.level.checkpoints.sort((a, b) => b.z - a.z);
+      }
+      changed = true;
+    }
+    if (changed) {
+      const loaded = [...this.chunks.values()];
+      this.level.hurdles = loaded.flatMap((c) => c.hurdles);
+      this.level.slippery = loaded.flatMap((c) => c.slippery);
+      this.level.roads = loaded.flatMap((c) => c.roads);
+    }
+  }
+
+  /** Create colliders + hazard bodies for a piece of level. `tag` = chunk index (-1 = fixed level). */
+  private addContent(tag: number, boxes: LevelDef['boxes'], movers: MoverDef[]): void {
     const w = this.world;
-    for (const b of this.level.boxes) {
+    const bodies: Body[] = [];
+    for (const b of boxes) {
       if (b.collide === false) continue;
       const desc = RAPIER.RigidBodyDesc.fixed().setTranslation(...b.pos);
       if (b.rotX) desc.setRotation({ x: Math.sin(b.rotX / 2), y: 0, z: 0, w: Math.cos(b.rotX / 2) });
       const body = w.createRigidBody(desc);
       const c = w.createCollider(
-        RAPIER.ColliderDesc.cuboid(...b.half).setCollisionGroups(GROUPS.env).setFriction(b.kind === 'floor' ? 0.9 : 0.4),
+        RAPIER.ColliderDesc.cuboid(...b.half).setCollisionGroups(GROUPS.env).setFriction(b.kind === 'floor' || b.kind === 'grass' ? 0.9 : 0.4),
         body,
       );
-      this.envColliders.set(c.handle, b.name);
+      this.envColliders.set(c.handle, b.kind === 'grass' ? 'floor' : b.name);
+      bodies.push(body);
     }
-    for (const def of this.level.movers) {
-      const pose = moverPose(def, 0);
+    for (const def of movers) {
+      const pose = moverPose(def, this.moverTime, this.trafficScale);
       const body = w.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(pose.p.x, pose.p.y, pose.p.z).setRotation(pose.q));
       const cd = 'box' in def.shape ? RAPIER.ColliderDesc.cuboid(...def.shape.box) : RAPIER.ColliderDesc.ball(def.shape.ball);
       const collider = w.createCollider(cd.setCollisionGroups(GROUPS.obstacle).setFriction(0.3), body);
       this.envColliders.set(collider.handle, def.name);
-      this.movers.push({ def, body, collider, track: this.track(body), v: pose.v });
+      this.movers.push({ chunk: tag, def, body, collider, track: this.track(body), v: pose.v });
+      bodies.push(body);
     }
+    this.chunkBodies.set(tag, bodies);
+  }
+
+  private removeContent(tag: number): void {
+    for (const body of this.chunkBodies.get(tag) ?? []) {
+      for (let i = 0; i < body.numColliders(); i++) this.envColliders.delete(body.collider(i).handle);
+      this.world.removeRigidBody(body);
+    }
+    this.chunkBodies.delete(tag);
+    this.movers = this.movers.filter((m) => m.chunk !== tag);
+    this.cookies = this.cookies.filter((k) => k.chunk !== tag);
   }
 
   private buildChair(): void {
@@ -495,6 +613,7 @@ export class Simulation {
 
   /** Instant retry from the last checkpoint, already carrying. */
   restartFromCheckpoint(line: DialogueKey = 'restart'): void {
+    if (this.runOver) return this.restartLevel(line);
     const g = this.grandma;
     if (g.body) {
       this.world.removeRigidBody(g.body);
@@ -513,6 +632,7 @@ export class Simulation {
     g.mood = 'CONFUSED';
     g.moodTimer = 1.5;
     this.rage.add(T.rage.restartRelief);
+    this.streamCourse(this.checkpointIndex >= 0 ? this.level.checkpoints[this.checkpointIndex]!.spawn.z : this.level.start.z);
     this.placeAtStart(true);
     this.phase = 'playing';
     this.touching.clear();
@@ -530,7 +650,10 @@ export class Simulation {
 
   /** Full level restart (timer, drops and checkpoints reset). */
   restartLevel(line: DialogueKey = 'restart'): void {
+    this.runOver = false;
     this.checkpointIndex = -1;
+    // endless: every new run is a fresh, never-seen route
+    if (this.course === 'endless') this.setCourse('endless', Math.floor(this.rng() * 2 ** 31) + 1);
     this.drops = 0;
     this.time = 0;
     this.rage.value = 0;
@@ -724,7 +847,12 @@ export class Simulation {
   private moveMovers(dt: number): void {
     this.moverTime += dt;
     for (const m of this.movers) {
-      const pose = moverPose(m.def, this.moverTime + dt);
+      const pose = moverPose(m.def, this.moverTime + dt, this.trafficScale);
+      if (m.def.motion.type === 'traffic' && Math.abs(m.track.p.x - pose.p.x) > m.def.motion.length / 2) {
+        // Teleport only off the playable area, with no swept contact across the road.
+        m.body.setTranslation(pose.p, true);
+        m.track.prevP = pose.p;
+      }
       m.body.setNextKinematicTranslation(pose.p);
       m.body.setNextKinematicRotation(pose.q);
       m.v = pose.v;
@@ -740,7 +868,9 @@ export class Simulation {
   }
 
   private resetCookies(): void {
-    this.cookies = this.level.cookies.map((c) => ({ ...c, taken: false }));
+    if (this.course === 'endless') {
+      for (const k of this.cookies) k.taken = false;
+    } else this.cookies = this.level.cookies.map((c, i) => ({ ...c, taken: false, id: i, chunk: -1 }));
     this.cookiesCollected = 0;
   }
 
@@ -807,6 +937,10 @@ export class Simulation {
 
   private postStep(dt: number): void {
     const P = T.player;
+    if (this.course === 'endless') {
+      this.streamCourse();
+      if (this.phase === 'playing') this.distance = Math.max(this.distance, distanceAt(this.chair.translation().z));
+    }
     const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
     for (const p of this.players) {
       const pos = p.body.translation();
@@ -873,6 +1007,11 @@ export class Simulation {
       this.failTimer -= dt;
       if (this.failTimer <= 0) {
         this.phase = 'failed';
+        if (this.course === 'endless' && this.drops >= ENDLESS_LIVES) {
+          this.runOver = true;
+          this.failMessage = `RUN OVER — ${Math.floor(this.distance)} m`;
+          this.events.emit('runOver', this.runStats());
+        }
         this.events.emit('failed', { message: this.failMessage });
       }
       return;
@@ -936,9 +1075,9 @@ export class Simulation {
       if (g.slip >= 1) {
         g.slip = 1;
         g.emergency = true;
-        g.emergencyTimer = B.emergencyWindow;
+        g.emergencyTimer = this.emergencyWindow;
         this.rage.add(T.rage.emergency);
-        this.events.emit('emergency', { window: B.emergencyWindow });
+        this.events.emit('emergency', { window: this.emergencyWindow });
         this.say('emergency');
       }
     } else {
@@ -1102,6 +1241,28 @@ export class Simulation {
     this.failMessage = FAIL_MESSAGES[Math.floor(this.rng() * FAIL_MESSAGES.length)]!;
     this.events.emit('fall', {});
     this.say('fail');
+  }
+
+  /** Stats for the current run (victory screen, endless run-over screen, achievements). */
+  runStats(): import('../core/types').RunStats {
+    const avgTilt = this.tiltSamples ? this.tiltSum / this.tiltSamples : 0;
+    const teamwork = Math.max(0, Math.round(100 - this.drops * 15 - avgTilt * 3 - this.rage.value * 0.2));
+    const stars = this.drops === 0 && this.time < T.stars.threeStarTime ? 3 : this.drops <= 2 ? 2 : 1;
+    return {
+      time: this.time,
+      drops: this.drops,
+      checkpoints: this.checkpointIndex + 1,
+      teamwork,
+      stars,
+      cookies: this.cookiesCollected,
+      cookiesTotal: this.cookies.length,
+      maxRage: this.maxRage,
+      catches: this.catches,
+      wigRescues: this.wigRescues,
+      teamSize: this.players.length,
+      distance: Math.floor(this.distance),
+      course: this.course,
+    };
   }
 
   private win(): void {

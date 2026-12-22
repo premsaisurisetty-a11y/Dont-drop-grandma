@@ -20,8 +20,6 @@ export function takeSnapshot(sim: Simulation): Snapshot {
   const cq = sim.chair.rotation();
   const cv = sim.chair.linvel();
   const g = sim.grandma;
-  let ck = 0;
-  sim.cookies.forEach((k, i) => k.taken && (ck |= 1 << i));
   const snap: Snapshot = {
     tk: sim.tick,
     rt: r3(sim.realTime),
@@ -39,7 +37,12 @@ export function takeSnapshot(sim: Simulation): Snapshot {
     r: r2(sim.rage.value),
     ti: r2(sim.tiltDeg),
     dh: [r2(sim.downhill.x), r2(sim.downhill.z)],
-    ck,
+    ck: sim.cookies.filter((k) => k.taken).map((k) => k.id),
+    cc: sim.cookiesCollected,
+    co: sim.course === 'endless' ? 1 : 0,
+    sd: sim.seed,
+    ds: Math.floor(sim.distance),
+    ro: sim.runOver ? 1 : 0,
     cp: sim.checkpointIndex,
     dr: sim.drops,
     tt: r2(sim.tantrumTimer),
@@ -68,6 +71,11 @@ function ghostBody(sim: Simulation) {
  * the tracks get a→b so the renderer's interpolation (alpha) blends them.
  */
 export function applySnapshots(sim: Simulation, a: Snapshot, b: Snapshot): void {
+  // same course + seed as the host? (endless chunks are generated locally from the seed)
+  const course = b.co ? 'endless' : 'story';
+  if (sim.course !== course || (course === 'endless' && sim.seed !== b.sd)) sim.setCourse(course, b.sd);
+  if (course === 'endless') sim.streamCourse(b.c[2]!);
+  if (a.co !== b.co || a.sd !== b.sd) a = b;
   // chair
   setTrack(sim.chairTrack, a.c, b.c);
   sim.chair.setTranslation({ x: b.c[0]!, y: b.c[1]!, z: b.c[2]! }, false);
@@ -91,9 +99,10 @@ export function applySnapshots(sim: Simulation, a: Snapshot, b: Snapshot): void 
   // hazards: pure function of the hazard clock
   sim.moverTime = b.mt;
   for (const m of sim.movers) {
-    const pa = moverPose(m.def, a.mt);
-    const pb = moverPose(m.def, b.mt);
-    m.track.prevP = pa.p;
+    const pa = moverPose(m.def, a.mt, sim.trafficScale);
+    const pb = moverPose(m.def, b.mt, sim.trafficScale);
+    const wrapped = m.def.motion.type === 'traffic' && Math.abs(pa.p.x - pb.p.x) > m.def.motion.length / 2;
+    m.track.prevP = wrapped ? pb.p : pa.p;
     m.track.prevQ = pa.q;
     m.track.p = pb.p;
     m.track.q = pb.q;
@@ -134,8 +143,11 @@ export function applySnapshots(sim: Simulation, a: Snapshot, b: Snapshot): void 
   sim.rage.value = b.r;
   sim.tiltDeg = b.ti;
   sim.downhill = { x: b.dh[0]!, z: b.dh[1]! };
-  sim.cookies.forEach((k, i) => (k.taken = !!(b.ck & (1 << i))));
-  sim.cookiesCollected = sim.cookies.filter((k) => k.taken).length;
+  const taken = new Set(b.ck);
+  for (const k of sim.cookies) k.taken = taken.has(k.id);
+  sim.cookiesCollected = b.cc;
+  sim.distance = b.ds;
+  sim.runOver = !!b.ro;
   sim.checkpointIndex = b.cp;
   sim.drops = b.dr;
   sim.tantrumTimer = b.tt;

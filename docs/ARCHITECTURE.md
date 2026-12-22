@@ -58,3 +58,7 @@ The master prompt's folder layout was simplified for the prototype. Carrying liv
 ## Hazards
 
 Moving hazards are kinematic bodies whose pose is a pure function of time (`maps/Movers.ts`: `sweepX`, `door`, `pendulum`). That keeps them deterministic, which multiplayer needs: every peer can compute the same pose from the shared clock instead of syncing it. Hazards flagged `knock` stun players and cost them grip.
+
+## Endless mode (`src/maps/Endless.ts`)
+
+`generateChunk(seed, index)` is a pure function that returns everything in one 24 m slice of road: boxes, hazards, cookies, hurdles, slippery zones, roads, a checkpoint, scenery, and the suggested line through it (used by the autopilot). `Simulation.setCourse('endless', seed)` swaps the course; `streamCourse()` keeps chunks `[current − 1, current + 3]` loaded, creating and removing Rapier bodies and rewriting `level.hurdles/slippery/roads`. Checkpoints are append-only so `checkpointIndex` stays valid. The renderer mirrors this: it keeps one `THREE.Group` per loaded chunk and tracks hazards and cookies by object, so meshes appear and disappear with the sim. Network clients call the same `streamCourse()` from the mirrored chair position, so the world is never sent over the network: only the seed is.

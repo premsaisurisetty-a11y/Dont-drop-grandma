@@ -1,5 +1,6 @@
 import { PLAYER_COLOURS } from '../sim/Simulation';
 import type { MatchManager } from '../multiplayer/MatchManager';
+import { isDifficulty } from '../config/difficulty';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
@@ -64,6 +65,14 @@ export class LobbyScreen {
       }
     };
     const host = mm.isHost();
+    const route = $<HTMLSelectElement>('room-route');
+    route.value = mm.sim.course;
+    route.disabled = !host;
+    route.onchange = () => mm.setCourse(route.value === 'endless' ? 'endless' : 'story');
+    const difficulty = $<HTMLSelectElement>('room-difficulty');
+    difficulty.value = mm.sim.difficulty;
+    difficulty.disabled = !host;
+    difficulty.onchange = () => { if (isDifficulty(difficulty.value)) mm.setDifficulty(difficulty.value); };
     const rows: string[] = [];
     for (let i = 0; i < 4; i++) {
       const s = mm.slots[i];

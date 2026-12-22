@@ -1,4 +1,5 @@
 import type { PlayerInput } from '../core/types';
+import type { Difficulty } from '../config/difficulty';
 
 /**
  * Wire protocol. JSON for now (easy to debug in DevTools); every message is small and
@@ -6,7 +7,7 @@ import type { PlayerInput } from '../core/types';
  *
  * Channels: 'reliable' for lobby/control/events, 'unreliable' for inputs and snapshots.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export interface LobbySlot {
   kind: 'human' | 'ai';
@@ -25,8 +26,8 @@ export type NetMessage =
   // host → clients
   | { t: 'WELCOME'; v: number; slot: number }
   | { t: 'REJECT'; reason: string }
-  | { t: 'LOBBY'; slots: LobbySlot[]; teamSize: number; started: boolean }
-  | { t: 'START'; slots: LobbySlot[] }
+  | { t: 'LOBBY'; slots: LobbySlot[]; teamSize: number; started: boolean; difficulty: Difficulty; course?: 'story' | 'endless' }
+  | { t: 'START'; slots: LobbySlot[]; difficulty: Difficulty; course?: 'story' | 'endless' }
   | { t: 'SNAP'; s: Snapshot }
   | { t: 'EVT'; name: string; p: unknown }
   | { t: 'TOAST'; text: string };
@@ -61,7 +62,12 @@ export interface Snapshot {
   r: number; // rage
   ti: number; // tilt deg
   dh: number[]; // downhill x z
-  ck: number; // cookie bitmask
+  ck: number[]; // ids of collected cookies still in the world
+  cc: number; // cookies collected this run
+  co: number; // course: 0 story, 1 endless
+  sd: number; // endless seed (clients generate the same chunks)
+  ds: number; // endless distance (m)
+  ro: number; // endless run over
   cp: number; // checkpoint index
   dr: number; // drops
   tt: number; // tantrum timer
