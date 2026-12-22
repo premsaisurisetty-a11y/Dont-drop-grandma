@@ -4,15 +4,49 @@ import { Emitter, type NetworkTransport, type TransportEvent } from './NetworkTr
 const ROOM_PREFIX = 'ddg-room-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LEN = 5;
-const CONNECT_TIMEOUT_MS = 12000;
+const OPEN_TIMEOUT_MS = 12000;
+const JOIN_TIMEOUT_MS = 20000;
 const PING_PREFIX = '\x00p:';
 const PONG_PREFIX = '\x00q:';
 
-interface PeerChannels {
-  reliable?: DataConnection;
-  unreliable?: DataConnection;
+interface PeerEntry {
+  conn: DataConnection;
   joined: boolean;
   latency: number | null;
+}
+
+/**
+ * Verified reachable STUN servers (PeerJS's default TURN hosts eu-0/us-0.turn.peerjs.com
+ * no longer resolve). Optional TURN relay can be configured via Vercel/Vite env vars:
+ *   VITE_TURN_URL        (single URL or comma-separated list, e.g. turn:global.relay.metered.ca:443?transport=tcp)
+ *   VITE_TURN_USERNAME
+ *   VITE_TURN_CREDENTIAL
+ */
+function buildRtcConfig(): RTCConfiguration {
+  const iceServers: RTCIceServer[] = [
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.cloudflare.com:53' },
+    { urls: 'stun:stun.l.google.com:3478' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.nextcloud.com:3478' },
+  ];
+  const turnUrl = (import.meta.env.VITE_TURN_URL as string | undefined)?.trim();
+  const username = (import.meta.env.VITE_TURN_USERNAME as string | undefined)?.trim();
+  const credential = (import.meta.env.VITE_TURN_CREDENTIAL as string | undefined)?.trim();
+  if (turnUrl) {
+    const urls = turnUrl
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (urls.length > 0) {
+      iceServers.push({
+        urls,
+        ...(username ? { username } : {}),
+        ...(credential ? { credential } : {}),
+      });
+    }
+  }
+  return { iceServers, iceCandidatePoolSize: 2 };
 }
 
 const randomCode = () => {
@@ -42,9 +76,10 @@ const peerErrorMessage = (err: { type?: string; message?: string }, code?: strin
 };
 
 /**
- * PeerJS WebRTC transport (uses 0.peerjs.com signaling + built-in Google STUN / PeerJS TURN).
+ * PeerJS WebRTC transport (uses 0.peerjs.com signaling + verified STUN servers + optional env TURN).
  * Used for non-Poki builds (e.g. Vercel) so multiplayer works even on networks that block poki.io.
- * Star topology matching MatchManager: host registers `ddg-room-<CODE>` and guests dial it.
+ * Star topology matching MatchManager: host registers `ddg-room-<CODE>` and guests dial it with
+ * a single reliable raw DataConnection (avoids dual-RTCPeerConnection races and overhead).
  */
 export class PeerJsTransport implements NetworkTransport {
   readonly name = 'peerjs';
@@ -52,7 +87,7 @@ export class PeerJsTransport implements NetworkTransport {
   leader: string | null = null;
   private peer: Peer | null = null;
   private _id = '';
-  private peers = new Map<string, PeerChannels>();
+  private peers = new Map<string, PeerEntry>();
   private emitter = new Emitter();
   private pingTimer: number | null = null;
   private isHostPeer = false;
@@ -107,6 +142,7 @@ export class PeerJsTransport implements NetworkTransport {
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
+      let conn: DataConnection | undefined;
       const done = (err?: Error) => {
         if (settled) return;
         settled = true;
@@ -119,22 +155,32 @@ export class PeerJsTransport implements NetworkTransport {
           resolve();
         }
       };
-      const timer = window.setTimeout(
-        () => done(new Error(`Timed out connecting to room ${code}`)),
-        CONNECT_TIMEOUT_MS,
-      );
-      const onErr = (err: { type?: string; message?: string }) => {
-        if (err.type === 'peer-unavailable') done(new Error(peerErrorMessage(err, code)));
-        else done(new Error(peerErrorMessage(err, code)));
+      const diag = () => {
+        const pc = conn?.peerConnection;
+        const ice = pc?.iceConnectionState ?? 'none';
+        return `ICE: ${ice}`;
       };
+      const timer = window.setTimeout(
+        () => done(new Error(`Timed out connecting to room ${code} (${diag()}) — try the same Wi-Fi or check your firewall/NAT`)),
+        JOIN_TIMEOUT_MS,
+      );
+      const onErr = (err: { type?: string; message?: string }) => done(new Error(peerErrorMessage(err, code)));
       peer.on('error', onErr);
 
-      const reliable = peer.connect(hostId, { label: 'reliable', reliable: true, serialization: 'raw' });
-      const unreliable = peer.connect(hostId, { label: 'unreliable', reliable: false, serialization: 'raw' });
-      this.registerConn(hostId, reliable, true, () => done());
-      this.registerConn(hostId, unreliable, false);
-      reliable.once('error', (err) => done(new Error(peerErrorMessage(err as { type?: string; message?: string }, code))));
-      reliable.once('close', () => done(new Error(`Could not connect to room ${code} — check the code and try again`)));
+      conn = peer.connect(hostId, { label: 'reliable', reliable: true, serialization: 'raw' });
+      this.registerConn(hostId, conn, () => done());
+      conn.once('error', (err) => done(new Error(peerErrorMessage(err as { type?: string; message?: string }, code))));
+      conn.once('close', () => done(new Error(`Could not connect to room ${code} (${diag()}) — check the code and try again`)));
+      const watchIce = () => {
+        const pc = conn?.peerConnection;
+        if (!pc) return;
+        pc.addEventListener('iceconnectionstatechange', () => {
+          if (pc.iceConnectionState === 'failed') {
+            done(new Error(`Direct connection to room ${code} failed (strict NAT/firewall)`));
+          }
+        });
+      };
+      watchIce();
     });
 
     this.attachRuntimeErrorListener();
@@ -151,11 +197,11 @@ export class PeerJsTransport implements NetworkTransport {
   }
 
   sendReliable(data: string, to?: string): void {
-    this.send(data, true, to);
+    this.send(data, to);
   }
 
   sendUnreliable(data: string, to?: string): void {
-    this.send(data, false, to);
+    this.send(data, to);
   }
 
   disconnect(): void {
@@ -172,7 +218,8 @@ export class PeerJsTransport implements NetworkTransport {
 
   private openPeer(id?: string): Promise<string> {
     return new Promise((resolve, reject) => {
-      const peer = id ? new Peer(id) : new Peer();
+      const options = { config: buildRtcConfig(), debug: 1 };
+      const peer = id ? new Peer(id, options) : new Peer(options);
       this.peer = peer;
       let settled = false;
       const finish = (ok: boolean, val: unknown) => {
@@ -186,7 +233,7 @@ export class PeerJsTransport implements NetworkTransport {
       };
       const timer = window.setTimeout(
         () => finish(false, { type: 'network', message: 'Could not reach the multiplayer server' }),
-        CONNECT_TIMEOUT_MS,
+        OPEN_TIMEOUT_MS,
       );
       const onOpen = (assignedId: string) => {
         this._id = assignedId;
@@ -202,8 +249,7 @@ export class PeerJsTransport implements NetworkTransport {
     const peer = this.peer;
     if (!peer) return;
     peer.on('connection', (conn) => {
-      const isReliable = conn.label !== 'unreliable';
-      this.registerConn(conn.peer, conn, isReliable);
+      this.registerConn(conn.peer, conn);
     });
     this.attachRuntimeErrorListener();
   }
@@ -216,19 +262,15 @@ export class PeerJsTransport implements NetworkTransport {
     });
   }
 
-  private registerConn(peerId: string, conn: DataConnection, isReliable: boolean, onOpenExtra?: () => void): void {
-    let entry = this.peers.get(peerId);
-    if (!entry) {
-      entry = { joined: false, latency: null };
-      this.peers.set(peerId, entry);
-    }
-    if (isReliable) entry.reliable = conn;
-    else entry.unreliable = conn;
+  private registerConn(peerId: string, conn: DataConnection, onOpenExtra?: () => void): void {
+    const prev = this.peers.get(peerId);
+    if (prev && prev.conn !== conn) prev.conn.close();
+    this.peers.set(peerId, { conn, joined: false, latency: null });
 
     conn.on('open', () => {
       const current = this.peers.get(peerId);
-      if (!current) return;
-      if (isReliable && !current.joined) {
+      if (!current || current.conn !== conn) return;
+      if (!current.joined) {
         current.joined = true;
         this.emitter.emit({ type: 'peerJoin', peer: peerId });
       }
@@ -239,8 +281,7 @@ export class PeerJsTransport implements NetworkTransport {
       if (typeof raw !== 'string') return;
       if (raw.startsWith(PING_PREFIX)) {
         const ts = raw.slice(PING_PREFIX.length);
-        const reply = PONG_PREFIX + ts;
-        if (conn.open) conn.send(reply);
+        if (conn.open) conn.send(PONG_PREFIX + ts);
         return;
       }
       if (raw.startsWith(PONG_PREFIX)) {
@@ -252,39 +293,26 @@ export class PeerJsTransport implements NetworkTransport {
         }
         return;
       }
-      this.emitter.emit({ type: 'message', peer: peerId, reliable: isReliable, data: raw });
+      this.emitter.emit({ type: 'message', peer: peerId, reliable: true, data: raw });
     });
 
     conn.on('close', () => {
       const current = this.peers.get(peerId);
-      if (!current) return;
-      if (isReliable && current.reliable === conn) {
-        current.reliable = undefined;
-        current.unreliable?.close();
-        this.peers.delete(peerId);
-        if (current.joined) {
-          this.emitter.emit({ type: 'peerLeave', peer: peerId });
-          if (!this.isHostPeer && peerId === this.leader) {
-            this.emitter.emit({ type: 'error', message: 'Host disconnected — leave the room to start a new game' });
-          }
+      if (!current || current.conn !== conn) return;
+      this.peers.delete(peerId);
+      if (current.joined) {
+        this.emitter.emit({ type: 'peerLeave', peer: peerId });
+        if (!this.isHostPeer && peerId === this.leader) {
+          this.emitter.emit({ type: 'error', message: 'Host disconnected — leave the room to start a new game' });
         }
-      } else if (!isReliable && current.unreliable === conn) {
-        current.unreliable = undefined;
       }
     });
   }
 
-  private send(data: string, reliable: boolean, to?: string): void {
+  private send(data: string, to?: string): void {
     const targets = to ? [this.peers.get(to)] : [...this.peers.values()];
     for (const entry of targets) {
-      if (!entry) continue;
-      if (reliable) {
-        if (entry.reliable?.open) entry.reliable.send(data);
-      } else if (entry.unreliable?.open) {
-        entry.unreliable.send(data);
-      } else if (entry.reliable?.open) {
-        entry.reliable.send(data);
-      }
+      if (entry?.conn.open) entry.conn.send(data);
     }
   }
 
@@ -293,8 +321,7 @@ export class PeerJsTransport implements NetworkTransport {
     this.pingTimer = window.setInterval(() => {
       const payload = PING_PREFIX + Math.round(performance.now());
       for (const entry of this.peers.values()) {
-        if (entry.unreliable?.open) entry.unreliable.send(payload);
-        else if (entry.reliable?.open) entry.reliable.send(payload);
+        if (entry.conn.open) entry.conn.send(payload);
       }
     }, 2000);
   }
@@ -304,10 +331,7 @@ export class PeerJsTransport implements NetworkTransport {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
-    for (const entry of this.peers.values()) {
-      entry.reliable?.close();
-      entry.unreliable?.close();
-    }
+    for (const entry of this.peers.values()) entry.conn.close();
     this.peers.clear();
     if (this.peer && !this.peer.destroyed) this.peer.destroy();
     this.peer = null;
