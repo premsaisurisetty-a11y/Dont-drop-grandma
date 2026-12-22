@@ -112,4 +112,50 @@ describe('Simulation (headless Rapier)', () => {
     expect(won).toBe(true);
     expect(sim.drops).toBeLessThanOrEqual(2);
   }, 60_000);
+
+  it('a full team of four (you + 3 bots) also completes the house', async () => {
+    const sim = await Simulation.create({ aiTeammates: 3, rng: mulberry32(11) });
+    sim.start();
+    const pilot = new Autopilot(sim);
+    let won = false;
+    sim.events.on('won', () => (won = true));
+    for (let i = 0; i < 180 * 60 && !won; i++) {
+      sim.step([pilot.input()]);
+      if (sim.phase === 'failed') sim.restartFromCheckpoint();
+    }
+    expect(won).toBe(true);
+    expect(sim.players.length).toBe(4);
+    expect(sim.drops).toBeLessThanOrEqual(1);
+  }, 60_000);
+
+  it('team size can change at runtime', async () => {
+    const sim = await newSim();
+    sim.setAiCount(3);
+    expect(sim.players.length).toBe(4);
+    sim.setAiCount(0);
+    expect(sim.players.length).toBe(1);
+    sim.setAiCount(2);
+    run(sim, 0.05, (t) => ({ grip: t < 0.01 }));
+    run(sim, 1.5, () => ({}));
+    expect(sim.carriers().length).toBe(3);
+    expect(sim.grandma.fallen).toBe(false);
+  });
+
+  it('cookies, wig and surprises fire their events', async () => {
+    const sim = await newSim();
+    let cookie = 0;
+    let surprise = 0;
+    let wig = 0;
+    sim.events.on('cookie', () => cookie++);
+    sim.events.on('dialogue', (d) => d.key.endsWith('Warn') && surprise++);
+    sim.events.on('wig', () => wig++);
+    const pilot = new Autopilot(sim);
+    for (let i = 0; i < 40 * 60 && sim.phase === 'playing'; i++) sim.step([pilot.input()]);
+    expect(cookie).toBeGreaterThan(3);
+    expect(surprise).toBeGreaterThan(0);
+    // sprint the chair into a wall: the wig should fly
+    sim.restartLevel();
+    run(sim, 6, () => ({ moveX: -1, sprint: true }));
+    expect(wig).toBeGreaterThan(0);
+  }, 60_000);
 });

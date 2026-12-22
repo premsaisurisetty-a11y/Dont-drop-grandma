@@ -17,6 +17,9 @@ import { updateGrip } from '../chair/GripSystem';
 import { RageSystem } from '../grandma/RageSystem';
 import { DialogueSystem, type DialogueKey } from '../grandma/DialogueSystem';
 import { AIPlayerController } from '../player/AIPlayerController';
+import { moverPose } from '../maps/Movers';
+import type { MoverDef } from '../maps/GrandmaHouse';
+import { GrandmaSurprises } from '../grandma/GrandmaSurprises';
 
 type Body = InstanceType<typeof RAPIER.RigidBody>;
 type Collider = InstanceType<typeof RAPIER.Collider>;
@@ -48,6 +51,21 @@ export interface SimPlayer {
   input: PlayerInput;
   facing: number; // yaw for visuals
   velHistory: { t: number; x: number; z: number; jumped: boolean }[];
+}
+
+export interface MoverRuntime {
+  def: MoverDef;
+  body: Body;
+  collider: Collider;
+  track: Tracked;
+  v: Vec3;
+}
+
+export interface WigState {
+  on: boolean;
+  body: Body | null;
+  track: Tracked | null;
+  timer: number;
 }
 
 export interface GrandmaState {
@@ -83,6 +101,15 @@ export function rotate(q: Quat, v: Vec3): Vec3 {
   };
 }
 
+export const PLAYER_COLOURS = [0xe6463c, 0x3c7ee6, 0x3cbf5a, 0xf2c230];
+export const PLAYER_NAMES = ['You', 'Blue Bot', 'Green Bot', 'Yellow Bot'];
+export const COLOUR_NAMES = ['Red', 'Blue', 'Green', 'Yellow'];
+
+export interface RosterSlot {
+  ai: boolean;
+  name: string;
+}
+
 const FAIL_MESSAGES = [
   'GRANDMA HAS LEFT THE CHAT.',
   'THAT WAS NOT PART OF THE PLAN.',
@@ -111,6 +138,7 @@ export class Simulation {
   time = 0; // run timer (only advances while playing)
   phase: Phase = 'ready';
   private phaseBeforePause: Phase = 'ready';
+  private usedAdvancedCarry = false;
   failTimer = 0;
   failMessage = '';
 
@@ -122,9 +150,17 @@ export class Simulation {
   rage = new RageSystem();
   dialogue: DialogueSystem;
 
-  truck!: Body;
-  truckTrack!: Tracked;
-  truckTime = 0;
+  movers: MoverRuntime[] = [];
+  moverTime = 0;
+  cookies: { x: number; z: number; taken: boolean }[] = [];
+  cookiesCollected = 0;
+  surprises: GrandmaSurprises;
+  wig: WigState = { on: true, body: null, track: null, timer: 0 };
+  tantrumTimer = 0;
+  private tantrumTick = 0;
+  maxRage = 0;
+  catches = 0;
+  wigRescues = 0;
   envColliders = new Map<number, string>(); // collider handle -> name
 
   checkpointIndex = -1;
@@ -135,6 +171,7 @@ export class Simulation {
   private idleTimer = 0;
   private slowTimer = 0;
   private impactCooldown = 0;
+  private liftedFor = 0;
   private touching = new Set<number>();
   private tiltSum = 0;
   private tiltSamples = 0;
@@ -149,6 +186,7 @@ export class Simulation {
     this.rng = opts.rng ?? Math.random;
     this.level = opts.level ?? GRANDMA_HOUSE;
     this.dialogue = new DialogueSystem(this.rng);
+    this.surprises = new GrandmaSurprises(this.rng);
     this.world = new RAPIER.World({ x: 0, y: T.gravity, z: 0 });
     this.world.timestep = T.fixedDt;
     this.grandma = {
@@ -167,12 +205,54 @@ export class Simulation {
     };
     this.buildLevel();
     this.buildChair();
-    const aiCount = Math.max(0, Math.min(3, opts.aiTeammates ?? 1));
-    const colours = [0xe6463c, 0x3c7ee6, 0x3cbf5a, 0xf2c230];
-    const names = ['You', 'Blue Bot', 'Green Bot', 'Yellow Bot'];
-    for (let i = 0; i <= aiCount; i++) this.players.push(this.makePlayer(i, names[i]!, colours[i]!, i > 0));
-    for (const p of this.players) if (p.isAI) this.ai.push(new AIPlayerController(this, p));
-    this.placeAtStart(false);
+    this.resetCookies();
+    this.players.push(this.makePlayer(0, PLAYER_NAMES[0]!, PLAYER_COLOURS[0]!, false));
+    this.setAiCount(opts.aiTeammates ?? 1, false);
+  }
+
+  /** Change the number of AI carriers (0..3) for solo play. */
+  setAiCount(count: number, carried = false): void {
+    const n = Math.max(0, Math.min(3, Math.round(count)));
+    const roster: RosterSlot[] = [{ ai: false, name: PLAYER_NAMES[0]! }];
+    for (let i = 1; i <= n; i++) roster.push({ ai: true, name: PLAYER_NAMES[i]! });
+    this.localIndex = 0;
+    this.setRoster(roster, { place: true, carried });
+  }
+
+  /**
+   * Set who occupies each carrying slot (index = slot = colour). Used by solo play and by
+   * multiplayer, where humans and bots mix and a bot can take over a disconnected player's slot
+   * mid-game (bodies are kept, so nobody teleports unless `place` is set).
+   */
+  setRoster(roster: RosterSlot[], opts: { place?: boolean; carried?: boolean } = {}): void {
+    const slots = roster.slice(0, 4);
+    if (opts.place) for (const p of this.players) if (p.handle) this.release(p, 'restart');
+    while (this.players.length > slots.length) {
+      const p = this.players.pop()!;
+      this.world.removeRigidBody(p.body);
+    }
+    const added: SimPlayer[] = [];
+    slots.forEach((slot, i) => {
+      let p = this.players[i];
+      if (!p) {
+        p = this.makePlayer(i, slot.name, PLAYER_COLOURS[i]!, slot.ai);
+        this.players.push(p);
+        added.push(p);
+      }
+      p.isAI = slot.ai;
+      p.name = slot.name;
+    });
+    this.ai = this.players.filter((p) => p.isAI).map((p) => new AIPlayerController(this, p));
+    if (opts.place) this.placeAtStart(!!opts.carried);
+    else
+      for (const p of added) {
+        const order: HandleId[] = ['RL', 'FR', 'RR', 'FL'];
+        const spot = this.standSpot(order[p.id]!);
+        p.body.setTranslation(spot, true);
+        p.track.p = copyV(spot);
+        p.track.prevP = copyV(spot);
+      }
+    this.events.emit('team', { size: this.players.length });
   }
 
   // ───────────────────────────── construction ─────────────────────────────
@@ -187,18 +267,23 @@ export class Simulation {
     const w = this.world;
     for (const b of this.level.boxes) {
       if (b.collide === false) continue;
-      const body = w.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(...b.pos));
+      const desc = RAPIER.RigidBodyDesc.fixed().setTranslation(...b.pos);
+      if (b.rotX) desc.setRotation({ x: Math.sin(b.rotX / 2), y: 0, z: 0, w: Math.cos(b.rotX / 2) });
+      const body = w.createRigidBody(desc);
       const c = w.createCollider(
         RAPIER.ColliderDesc.cuboid(...b.half).setCollisionGroups(GROUPS.env).setFriction(b.kind === 'floor' ? 0.9 : 0.4),
         body,
       );
       this.envColliders.set(c.handle, b.name);
     }
-    const tr = this.level.truck;
-    this.truck = w.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, tr.half[1], tr.z));
-    const tc = w.createCollider(RAPIER.ColliderDesc.cuboid(...tr.half).setCollisionGroups(GROUPS.obstacle), this.truck);
-    this.envColliders.set(tc.handle, 'truck');
-    this.truckTrack = this.track(this.truck);
+    for (const def of this.level.movers) {
+      const pose = moverPose(def, 0);
+      const body = w.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(pose.p.x, pose.p.y, pose.p.z).setRotation(pose.q));
+      const cd = 'box' in def.shape ? RAPIER.ColliderDesc.cuboid(...def.shape.box) : RAPIER.ColliderDesc.ball(def.shape.ball);
+      const collider = w.createCollider(cd.setCollisionGroups(GROUPS.obstacle).setFriction(0.3), body);
+      this.envColliders.set(collider.handle, def.name);
+      this.movers.push({ def, body, collider, track: this.track(body), v: pose.v });
+    }
   }
 
   private buildChair(): void {
@@ -255,7 +340,11 @@ export class Simulation {
         .setCcdEnabled(true),
     );
     const collider = this.world.createCollider(
-      RAPIER.ColliderDesc.capsule(P.halfHeight, P.radius).setMass(T.player.mass).setFriction(0).setCollisionGroups(GROUPS.player),
+      RAPIER.ColliderDesc.capsule(P.halfHeight, P.radius)
+        .setMass(T.player.mass)
+        .setFriction(0)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min) // movement is fully script-driven
+        .setCollisionGroups(GROUPS.player),
       body,
     );
     return {
@@ -321,8 +410,19 @@ export class Simulation {
     return !this.players.some((p) => p.handle === id);
   }
 
+  /** Slot index of the player on THIS screen (camera, HUD prompts). */
+  localIndex = 0;
+  /** True on multiplayer clients: the host simulates, this sim only mirrors snapshots. */
+  remote = false;
+
+  /** The player on this screen. */
   get human(): SimPlayer {
-    return this.players[0]!;
+    return this.players[this.localIndex] ?? this.players[0]!;
+  }
+
+  /** The human the bots follow (first human slot). */
+  get leader(): SimPlayer {
+    return this.players.find((p) => !p.isAI) ?? this.players[0]!;
   }
 
   private attach(p: SimPlayer, id: HandleId): void {
@@ -394,7 +494,7 @@ export class Simulation {
   }
 
   /** Instant retry from the last checkpoint, already carrying. */
-  restartFromCheckpoint(): void {
+  restartFromCheckpoint(line: DialogueKey = 'restart'): void {
     const g = this.grandma;
     if (g.body) {
       this.world.removeRigidBody(g.body);
@@ -407,6 +507,9 @@ export class Simulation {
     g.fallen = false;
     g.slip = 0;
     g.emergency = false;
+    this.restoreWig();
+    this.surprises.reset();
+    this.tantrumTimer = 0;
     g.mood = 'CONFUSED';
     g.moodTimer = 1.5;
     this.rage.add(T.rage.restartRelief);
@@ -414,18 +517,31 @@ export class Simulation {
     this.phase = 'playing';
     this.touching.clear();
     this.events.emit('restart', {});
-    this.say('restart');
+    this.say(line);
+  }
+
+  /** Back to the title screen: fresh run, chair resting on the floor. */
+  resetToMenu(): void {
+    this.restartLevel();
+    this.placeAtStart(false);
+    this.grandma.line = '';
+    this.phase = 'ready';
   }
 
   /** Full level restart (timer, drops and checkpoints reset). */
-  restartLevel(): void {
+  restartLevel(line: DialogueKey = 'restart'): void {
     this.checkpointIndex = -1;
     this.drops = 0;
     this.time = 0;
     this.rage.value = 0;
+    this.maxRage = 0;
+    this.catches = 0;
+    this.wigRescues = 0;
+    this.usedAdvancedCarry = false;
+    this.resetCookies();
     this.tiltSum = 0;
     this.tiltSamples = 0;
-    this.restartFromCheckpoint();
+    this.restartFromCheckpoint(line);
   }
 
   // ───────────────────────────── step ─────────────────────────────
@@ -438,6 +554,7 @@ export class Simulation {
       t.prevP = t.p;
       t.prevQ = t.q;
     }
+    if (this.remote) return; // clients mirror the host's snapshots instead of simulating
     if (this.phase === 'paused' || this.phase === 'ready') {
       this.syncTracks();
       return;
@@ -455,7 +572,7 @@ export class Simulation {
 
     for (const p of this.players) this.controlPlayer(p, dt);
     this.applyCarrying(dt);
-    this.moveTruck(dt);
+    this.moveMovers(dt);
 
     this.world.step();
 
@@ -464,8 +581,9 @@ export class Simulation {
   }
 
   private allTracks(): Tracked[] {
-    const list = [this.chairTrack, this.truckTrack, ...this.players.map((p) => p.track)];
+    const list = [this.chairTrack, ...this.movers.map((m) => m.track), ...this.players.map((p) => p.track)];
     if (this.grandma.track) list.push(this.grandma.track);
+    if (this.wig.track) list.push(this.wig.track);
     return list;
   }
 
@@ -520,7 +638,8 @@ export class Simulation {
     let vz = v.z;
     let vy = v.y;
     if (p.stun <= 0) {
-      const a = Math.min(1, (p.onGround ? P.accel : P.airAccel) * dt);
+      const slippy = p.onGround && this.onSlippery(p.body.translation());
+      const a = Math.min(1, (p.onGround ? (slippy ? P.slipperyAccel : P.accel) : P.airAccel) * dt);
       // Carriers are dragged towards their handle: that's how the chair "pulls" people around.
       if (p.handle) {
         const h = this.handleWorld(p.handle);
@@ -588,26 +707,102 @@ export class Simulation {
     const c = C.uprightC * stabD * people;
     const corr = uprightCorrection(chair.rotation());
     const w = chair.angvel();
+    const extra = rotate(chair.rotation(), this.extraTorqueLocal);
     chair.addTorque(
       {
-        x: corr.ax * corr.angle * k - w.x * c,
-        y: -w.y * C.yawC,
-        z: corr.az * corr.angle * k - w.z * c,
+        x: corr.ax * corr.angle * k - w.x * c + extra.x,
+        y: -w.y * C.yawC + extra.y,
+        z: corr.az * corr.angle * k - w.z * c + extra.z,
       },
       true,
     );
     void dt;
   }
 
-  private moveTruck(dt: number): void {
-    this.truckTime += dt;
-    const tr = this.level.truck;
-    const x = T.truck.amplitude * Math.sin(this.truckTime * T.truck.omega);
-    this.truck.setNextKinematicTranslation({ x, y: tr.half[1], z: tr.z });
+  private extraTorqueLocal: Vec3 = v3();
+
+  private moveMovers(dt: number): void {
+    this.moverTime += dt;
+    for (const m of this.movers) {
+      const pose = moverPose(m.def, this.moverTime + dt);
+      m.body.setNextKinematicTranslation(pose.p);
+      m.body.setNextKinematicRotation(pose.q);
+      m.v = pose.v;
+    }
   }
 
-  truckVelocityX(): number {
-    return T.truck.amplitude * T.truck.omega * Math.cos(this.truckTime * T.truck.omega);
+  mover(name: string): MoverRuntime | undefined {
+    return this.movers.find((m) => m.def.name === name);
+  }
+
+  onSlippery(p: Vec3): boolean {
+    return this.level.slippery.some((z) => p.x > z.x0 && p.x < z.x1 && p.z < z.z0 && p.z > z.z1);
+  }
+
+  private resetCookies(): void {
+    this.cookies = this.level.cookies.map((c) => ({ ...c, taken: false }));
+    this.cookiesCollected = 0;
+  }
+
+  private nearestCookieSide(): number {
+    const c = this.chair.translation();
+    let best: { x: number; z: number } | null = null;
+    let bd = 8;
+    for (const k of this.cookies) {
+      if (k.taken) continue;
+      const d = Math.hypot(k.x - c.x, k.z - c.z);
+      if (d < bd) {
+        bd = d;
+        best = k;
+      }
+    }
+    if (!best) return 0;
+    // side in chair-local x
+    const q = this.chair.rotation();
+    const right = rotate(q, v3(1, 0, 0));
+    return Math.sign((best.x - c.x) * right.x + (best.z - c.z) * right.z) || 1;
+  }
+
+  private knockPlayer(p: SimPlayer, dirX: number, dirZ: number): void {
+    const K = T.knock;
+    const d = Math.hypot(dirX, dirZ) || 1;
+    p.body.setLinvel({ x: (dirX / d) * K.speed, y: K.up, z: (dirZ / d) * K.speed }, true);
+    p.stun = K.stun;
+    p.grip = Math.max(0, p.grip - K.gripLoss);
+    this.events.emit('knockback', { playerId: p.id });
+    this.say('knockback');
+    this.rage.add(4);
+  }
+
+  private popWig(): void {
+    const w = this.wig;
+    if (!w.on || this.grandma.fallen) return;
+    w.on = false;
+    w.timer = T.wig.lifetime;
+    const c = this.chair.translation();
+    const up = rotate(this.chair.rotation(), v3(0, 1.1, 0));
+    const lv = this.chair.linvel();
+    const a = this.rng() * Math.PI * 2;
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(c.x + up.x, c.y + up.y, c.z + up.z)
+        .setLinvel(lv.x + Math.cos(a) * T.wig.launch, 6, lv.z + Math.sin(a) * T.wig.launch * 0.6 + 1.5)
+        .setAngvel({ x: 4, y: 9, z: 2 })
+        .setLinearDamping(0.4),
+    );
+    this.world.createCollider(RAPIER.ColliderDesc.ball(0.2).setMass(0.4).setRestitution(0.5).setCollisionGroups(GROUPS.grandma), body);
+    w.body = body;
+    w.track = this.track(body);
+    this.events.emit('wig', { state: 'off' });
+    this.say('wigOff');
+  }
+
+  private restoreWig(): void {
+    const w = this.wig;
+    if (w.body) this.world.removeRigidBody(w.body);
+    w.body = null;
+    w.track = null;
+    w.on = true;
   }
 
   private postStep(dt: number): void {
@@ -626,25 +821,51 @@ export class Simulation {
       }
     }
 
-    // truck knockback
-    const tp = this.truck.translation();
-    const th = this.level.truck.half;
-    const tvx = this.truckVelocityX();
-    for (const p of this.players) {
-      const pos = p.body.translation();
-      if (
-        p.stun <= 0 &&
-        Math.abs(pos.x - tp.x) < th[0] + P.radius + 0.05 &&
-        Math.abs(pos.z - tp.z) < th[2] + P.radius + 0.05 &&
-        pos.y < th[1] * 2 + P.halfHeight
-      ) {
-        const dir = Math.sign(pos.x - tp.x) || Math.sign(tvx) || 1;
-        p.body.setLinvel({ x: dir * T.truck.knockSpeed, y: T.truck.knockUp, z: 0 }, true);
-        p.stun = T.truck.stun;
-        p.grip = Math.max(0, p.grip - T.truck.gripLoss);
-        this.events.emit('knockback', { playerId: p.id });
-        this.say('knockback');
-        this.rage.add(4);
+    // moving hazards knock players over
+    for (const m of this.movers) {
+      if (!m.def.knock) continue;
+      const mp = m.body.translation();
+      for (const p of this.players) {
+        if (p.stun > 0) continue;
+        const pos = p.body.translation();
+        let hit = false;
+        if ('box' in m.def.shape) {
+          const h = m.def.shape.box;
+          hit = Math.abs(pos.x - mp.x) < h[0] + P.radius + 0.05 && Math.abs(pos.z - mp.z) < h[2] + P.radius + 0.05 && Math.abs(pos.y - mp.y) < h[1] + P.halfHeight + P.radius;
+        } else {
+          const r = m.def.shape.ball + P.radius + 0.05;
+          // distance from ball centre to the capsule's segment
+          const cy = Math.max(pos.y - P.halfHeight, Math.min(pos.y + P.halfHeight, mp.y));
+          hit = Math.hypot(pos.x - mp.x, cy - mp.y, pos.z - mp.z) < r;
+        }
+        if (hit) {
+          const vx = m.v.x || pos.x - mp.x;
+          const vz = m.v.z || pos.z - mp.z;
+          this.knockPlayer(p, vx, vz);
+        }
+      }
+    }
+
+    // the wig, if it's flying around: anyone touching it brings it back
+    if (this.wig.body) {
+      const wp = this.wig.body.translation();
+      this.wig.timer -= dt;
+      for (const p of this.players) {
+        const pos = p.body.translation();
+        if (Math.hypot(pos.x - wp.x, pos.z - wp.z) < T.wig.pickup && wp.y < 2.2) {
+          this.restoreWig();
+          if (!p.isAI) this.wigRescues++;
+          this.rage.add(T.wig.rescueRage);
+          this.events.emit('wig', { state: p.isAI ? 'back' : 'rescued' });
+          this.say('wigBack');
+          break;
+        }
+      }
+      if (this.wig.body && (this.wig.timer <= 0 || wp.y < -3)) {
+        this.restoreWig();
+        this.rage.add(T.wig.lostRage);
+        this.events.emit('wig', { state: 'lost' });
+        this.say('wigLost');
       }
     }
 
@@ -699,6 +920,7 @@ export class Simulation {
         this.rage.add(T.rage.impactBase + T.rage.impactPerSpeed * sp);
         this.events.emit('impact', { speed: sp });
         this.say('hitWall');
+        if (sp > T.wig.impactSpeed && this.wig.on) this.popWig();
       }
     }
     this.touching = nowTouching;
@@ -727,6 +949,7 @@ export class Simulation {
         g.emergency = false;
         g.slip = 0.55;
         this.rage.add(-5);
+        this.catches++;
         this.events.emit('caught', {});
         this.say('caught');
       } else if (g.emergencyTimer <= 0) this.dropGrandma();
@@ -739,10 +962,67 @@ export class Simulation {
       g.slipZ += (ti.downhillZ - g.slipZ) * k;
     }
 
+    // Grandma's surprise moves (always telegraphed first)
+    const fullyCarried = carriers.length >= Math.min(2, this.players.length);
+    if (!this.usedAdvancedCarry) this.usedAdvancedCarry = carriers.some((p) => !p.isAI && (p.input.sprint || p.input.jump));
+    const canSurprise = this.usedAdvancedCarry || this.chairTrack.p.z < this.level.livingRoom.truckClearZ;
+    const surprise = this.surprises.update(dt, canSurprise && fullyCarried && !g.emergency && this.tantrumTimer <= 0, 1 + 0.15 * this.rage.stage, this.nearestCookieSide());
+    if (surprise.say) this.say(surprise.say);
+    this.extraTorqueLocal = { ...surprise.torque };
+    if (surprise.impulse) {
+      const imp = rotate(this.chair.rotation(), surprise.impulse);
+      this.chair.applyTorqueImpulse(imp, true);
+      this.events.emit('surprise', { kind: this.surprises.current?.kind ?? 'sneeze' });
+    }
+
+    // slipper tantrum at max rage: a short burst of chaos, then she calms down a bit
+    if (this.tantrumTimer <= 0 && this.rage.value >= 100 && carried) {
+      this.tantrumTimer = T.tantrum.duration;
+      this.tantrumTick = 0;
+      this.events.emit('tantrum', {});
+      this.say('tantrum');
+    }
+    if (this.tantrumTimer > 0) {
+      this.tantrumTimer -= dt;
+      this.tantrumTick -= dt;
+      if (this.tantrumTick <= 0) {
+        this.tantrumTick = T.tantrum.swingEvery;
+        const s = this.rng() < 0.5 ? -1 : 1;
+        this.chair.applyTorqueImpulse(rotate(this.chair.rotation(), v3((this.rng() - 0.5) * T.tantrum.impulse, 0, s * T.tantrum.impulse)), true);
+        const victim = carriers[Math.floor(this.rng() * carriers.length)];
+        if (victim) {
+          victim.grip = Math.max(0.05, victim.grip - T.tantrum.gripHit);
+          this.events.emit('slipperHit', { playerId: victim.id });
+        }
+      }
+      if (this.tantrumTimer <= 0) this.rage.value = T.tantrum.rageAfter;
+    }
+
+    // cookies: carry Grandma past them (or walk through them)
+    const cp0 = this.chair.translation();
+    for (const k of this.cookies) {
+      if (k.taken) continue;
+      const near =
+        Math.hypot(k.x - cp0.x, k.z - cp0.z) < T.cookies.chairRadius ||
+        this.players.some((p) => {
+          const pp = p.body.translation();
+          return Math.hypot(k.x - pp.x, k.z - pp.z) < T.cookies.playerRadius;
+        });
+      if (near) {
+        k.taken = true;
+        this.cookiesCollected++;
+        this.rage.add(T.cookies.rage);
+        this.events.emit('cookie', { count: this.cookiesCollected, total: this.cookies.length });
+        this.say('cookie');
+      }
+    }
+
     // rage + chatter
     this.rage.update({ tiltDeg: this.tiltDeg, carried, speed: this.chairSpeed }, dt);
+    this.maxRage = Math.max(this.maxRage, this.rage.value);
     if (this.chairSpeed > 4.4) this.say('tooFast');
-    if (lv.y > 3) this.say('jumpHigh');
+    this.liftedFor = fullyCarried ? this.liftedFor + dt : 0;
+    if (lv.y > 3 && this.liftedFor > 1.2) this.say('jumpHigh'); // not for the initial lift
     this.idleTimer = this.chairSpeed < 0.2 ? this.idleTimer + dt : 0;
     if (this.idleTimer > 8) {
       this.say('idle');
@@ -788,11 +1068,15 @@ export class Simulation {
   private dropGrandma(): void {
     const g = this.grandma;
     if (g.fallen) return;
+    if (this.wig.on) this.popWig();
     g.fallen = true;
     g.emergency = false;
     g.mood = 'PANICKING';
     this.drops++;
     this.rage.add(T.rage.drop);
+    this.surprises.reset();
+    this.extraTorqueLocal = v3();
+    this.tantrumTimer = 0;
     // Grandma leaves the chair as her own body — launched downhill with a comedic hop.
     const q = this.chair.rotation();
     const seat = rotate(q, v3(g.slipX * 0.3, 0.55, 0.12 + g.slipZ * 0.3));
@@ -827,13 +1111,19 @@ export class Simulation {
     g.moodTimer = 999;
     const avgTilt = this.tiltSamples ? this.tiltSum / this.tiltSamples : 0;
     const teamwork = Math.max(0, Math.round(100 - this.drops * 15 - avgTilt * 3 - this.rage.value * 0.2));
-    const stars = this.drops === 0 && this.time < 75 ? 3 : this.drops <= 2 ? 2 : 1;
+    const stars = this.drops === 0 && this.time < T.stars.threeStarTime ? 3 : this.drops <= 2 ? 2 : 1;
     this.events.emit('won', {
       time: this.time,
       drops: this.drops,
       checkpoints: this.checkpointIndex + 1,
       teamwork,
       stars,
+      cookies: this.cookiesCollected,
+      cookiesTotal: this.cookies.length,
+      maxRage: this.maxRage,
+      catches: this.catches,
+      wigRescues: this.wigRescues,
+      teamSize: this.players.length,
     });
     this.say('complete');
   }

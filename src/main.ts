@@ -2,55 +2,329 @@ import './styles/main.css';
 import { Simulation } from './sim/Simulation';
 import { Renderer } from './rendering/Renderer';
 import { KeyboardInput } from './input/KeyboardInput';
+import { TouchInput } from './input/TouchInput';
 import { HUD } from './ui/HUD';
 import { Autopilot } from './dev/Autopilot';
+import { AudioManager } from './audio/AudioManager';
+import { ProgressManager } from './storage/ProgressManager';
 import { TUNING as T } from './config/tuning';
 import type { PlayerInput } from './core/types';
+import { MatchManager } from './multiplayer/MatchManager';
+import { LocalTransport } from './multiplayer/LocalTransport';
+import { NetlibTransport } from './multiplayer/NetlibTransport';
+import type { NetworkTransport } from './multiplayer/NetworkTransport';
+import { LobbyScreen } from './ui/LobbyScreen';
+import { NETLIB_GAME_ID } from './config/network';
+import { initPoki } from './platform/Poki';
+
+const pokiBuild = import.meta.env.MODE === 'poki';
 
 async function boot() {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   const params = new URLSearchParams(location.search);
-  const sim = await Simulation.create({ aiTeammates: 1 });
+  const progress = new ProgressManager();
+  const [sim, poki] = await Promise.all([
+    Simulation.create({ aiTeammates: progress.data.aiTeammates }),
+    initPoki(),
+  ]);
   const renderer = new Renderer(canvas, sim);
   const input = new KeyboardInput(canvas);
-  const autopilot = params.has('autopilot') ? new Autopilot(sim) : null;
+  const audio = new AudioManager(progress.data.volumes);
+  let commercialBreakActive = false;
+  let hasPlayerInput = false;
+  const unlockAudio = () => {
+    hasPlayerInput = true;
+    audio.unlock();
+  };
+  const touch = new TouchInput(unlockAudio);
+  let autopilot = !pokiBuild && params.has('autopilot') ? new Autopilot(sim) : null;
 
-  const play = () => {
+  const lockPointer = () => {
+    if (touch.enabled) return;
+    try {
+      canvas.requestPointerLock?.()?.catch?.(() => {});
+    } catch {
+      /* sandboxed frames may refuse pointer lock */
+    }
+  };
+  window.addEventListener('pointerdown', unlockAudio);
+  window.addEventListener('keydown', unlockAudio);
+
+  const startPlaying = () => {
     hud.show(null);
+    touch.setVisible(true);
     if (sim.phase === 'ready') sim.start();
     else if (sim.phase === 'paused') sim.pause(false);
-    try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* sandboxed frames may refuse pointer lock */ }
+    lockPointer();
   };
-  const hud = new HUD(sim, {
-    play,
-    retry: () => {
-      hud.show(null);
-      sim.restartFromCheckpoint();
-    },
-    restart: () => {
-      hud.show(null);
-      sim.restartLevel();
-    },
-    resume: () => {
-      hud.show(null);
-      sim.pause(false);
-    },
+  const pause = () => {
+    if (online()) {
+      hud.show('screen-pause'); // the game keeps running for everyone else
+      touch.setVisible(false);
+      return;
+    }
+    if (sim.phase !== 'playing') return;
+    sim.pause(true);
+    hud.show('screen-pause');
+    touch.setVisible(false);
+  };
+  const resume = () => continueAfterBreak(() => {
+    hud.show(null);
+    if (!online()) sim.pause(false);
+    touch.setVisible(true);
   });
-  hud.show('screen-title');
-  document.getElementById('loading')?.remove();
+  let match: MatchManager | null = null;
+  const online = () => !!match?.started;
+  const retry = () => continueAfterBreak(() => {
+    hud.show(null);
+    touch.setVisible(true);
+    if (online()) match!.request('retry');
+    else sim.restartFromCheckpoint();
+  });
+  const restartLevel = () => continueAfterBreak(() => {
+    hud.show(null);
+    touch.setVisible(true);
+    if (online()) match!.request('restart');
+    else sim.restartLevel();
+  });
+  const leaveOnline = async () => {
+    if (match) await match.leave().catch(() => {});
+    match = null;
+    netBadge.classList.remove('visible');
+    sim.setAiCount(progress.data.aiTeammates);
+    sim.resetToMenu();
+    touch.setVisible(false);
+    hud.rebuildGrips();
+    hud.show('screen-title');
+  };
+  const netBadge = document.getElementById('net-badge')!;
 
-  // dev/test hook (used by Playwright); harmless in production
-  (window as unknown as { __ddg: unknown }).__ddg = { sim, renderer, autopilot };
+  // ── online play ──
+  const transportKind = !pokiBuild && params.get('net') === 'local' ? 'local' : 'netlib';
+  const makeTransport = (): NetworkTransport =>
+    transportKind === 'local' ? new LocalTransport(Number(params.get('lag') ?? 0), Number(params.get('loss') ?? 0)) : new NetlibTransport(NETLIB_GAME_ID);
+  const inviteUrl = async (code: string) => {
+    if (poki) {
+      try {
+        return await poki.shareableURL({ room: code });
+      } catch {
+        // A standard link also works for standalone builds and Inspector previews.
+      }
+    }
+    const u = new URL(location.href);
+    u.search = '';
+    u.searchParams.set('room', code);
+    if (transportKind === 'local') u.searchParams.set('net', 'local');
+    return u.toString();
+  };
+  const newMatch = () => {
+    const m: MatchManager = new MatchManager(sim, makeTransport(), {
+      onLobby: () => {
+        if (!m.started) {
+          lobby.render(m);
+          if (hud.current !== 'screen-room') hud.show('screen-room');
+        }
+        hud.rebuildGrips();
+      },
+      onStart: () => {
+        hud.rebuildGrips();
+        startPlaying();
+        netBadge.classList.add('visible');
+      },
+      onToast: (t) => hud.showToast(t),
+      onError: (t) => {
+        if (hud.current === 'screen-room') lobby.status('room-status', t, true);
+        else if (m.started) hud.showToast(t);
+        else lobby.status('online-status', t, true);
+      },
+    });
+    return m;
+  };
+  const enterOnline = async (how: 'create' | 'quick' | { code: string }) => {
+    if (match) await match.leave().catch(() => {});
+    match = newMatch();
+    lobby.setBusy(true);
+    lobby.status('online-status', transportKind === 'local' ? 'Connecting (local test network)…' : 'Connecting to Poki matchmaking…');
+    try {
+      if (how === 'create') await match.hostRoom();
+      else if (how === 'quick') await match.quickPlay();
+      else await match.joinRoom(how.code);
+      lobby.render(match);
+      hud.show('screen-room');
+      lobby.status('online-status', '');
+    } catch (e) {
+      lobby.status('online-status', e instanceof Error ? e.message : String(e), true);
+      match = null;
+    } finally {
+      lobby.setBusy(false);
+    }
+  };
+  const lobby = new LobbyScreen(
+    {
+      create: () => void enterOnline('create'),
+      quick: () => void enterOnline('quick'),
+      join: (code) => void enterOnline({ code }),
+      back: () => hud.show('screen-title'),
+      leave: () => void leaveOnline(),
+      click: () => audio.play('click'),
+    },
+    inviteUrl,
+  );
+
+  const hud = new HUD(
+    sim,
+    progress,
+    {
+      play: startPlaying,
+      retry,
+      online: () => hud.show('screen-online'),
+      restart: restartLevel,
+      resume,
+      menu: () => {
+        if (match) return void leaveOnline();
+        sim.resetToMenu();
+        touch.setVisible(false);
+        hud.show('screen-title');
+      },
+      setTeam: (ai) => {
+        sim.setAiCount(ai);
+        if (autopilot) autopilot = new Autopilot(sim);
+        progress.data.aiTeammates = ai;
+        progress.save();
+      },
+      toggleMute: () => {
+        audio.setVolumes({ muted: !audio.volumes.muted });
+        hud.setMuted(audio.volumes.muted);
+        progress.save();
+      },
+      setVolume: (k, v) => {
+        audio.setVolumes({ [k]: v });
+        progress.save();
+      },
+      click: () => audio.play('click'),
+    },
+    touch.enabled,
+  );
+  hud.setMuted(audio.volumes.muted);
+  hud.show('screen-title');
+  const inviteCode = poki?.getURLParam?.('room') || params.get('room');
+  if (inviteCode) {
+    hud.show('screen-online');
+    void enterOnline({ code: inviteCode });
+  }
+  document.getElementById('t-pause')?.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    pause();
+  });
+  document.getElementById('loading')?.remove();
+  poki?.gameLoadingFinished();
+
+  let pokiPlaying = false;
+  const syncPokiGameplay = () => {
+    if (!poki) return;
+    const playing = !commercialBreakActive && hasPlayerInput && !document.hidden && hud.current === null
+      && (sim.phase === 'playing' || sim.phase === 'falling');
+    if (playing === pokiPlaying) return;
+    pokiPlaying = playing;
+    if (playing) poki.gameplayStart();
+    else poki.gameplayStop();
+  };
+  if (poki) document.addEventListener('visibilitychange', syncPokiGameplay);
+
+  function continueAfterBreak(continueGame: () => void): void {
+    if (commercialBreakActive) return;
+    if (!poki || online() || !hud.current) {
+      continueGame();
+      return;
+    }
+    const screen = document.getElementById(hud.current)!;
+    commercialBreakActive = true;
+    screen.inert = true;
+    audio.setAdMuted(true);
+    syncPokiGameplay();
+    void (async () => {
+      try {
+        await poki.commercialBreak();
+      } catch {
+        // An unavailable ad must not prevent the player from continuing.
+      } finally {
+        input.reset();
+        gripQueued = false;
+        touch.consumeGrab();
+        audio.setAdMuted(false);
+        screen.inert = false;
+        commercialBreakActive = false;
+        continueGame();
+      }
+    })();
+  }
+
+  // ── sim events → sound + progress ──
+  const ev = sim.events;
+  ev.on('grab', ({ playerId }) => playerId === sim.localIndex && audio.play('grab'));
+  ev.on('release', ({ playerId, reason }) => (playerId === sim.localIndex || reason === 'grip') && audio.play('release'));
+  ev.on('restart', () => {
+    if (hud.current === 'screen-fail' || hud.current === 'screen-win') {
+      hud.show(null);
+      touch.setVisible(true);
+    }
+  });
+  ev.on('impact', () => audio.play('thud'));
+  ev.on('checkpoint', () => audio.play('checkpoint'));
+  ev.on('fall', () => audio.play('fallWhistle'));
+  ev.on('failed', () => {
+    audio.play('fail');
+    touch.setVisible(false);
+  });
+  ev.on('cookie', () => audio.play('cookie'));
+  ev.on('knockback', () => audio.play('bonk'));
+  ev.on('slipperHit', () => audio.play('smack'));
+  ev.on('caught', () => {
+    const a = progress.unlock('hero');
+    if (a) {
+      hud.queueAchievement(a);
+      audio.play('achievement');
+    }
+  });
+  ev.on('wig', ({ state }) => {
+    audio.play('pop');
+    if (state === 'rescued') {
+      const a = progress.unlock('wig');
+      if (a) {
+        hud.queueAchievement(a);
+        audio.play('achievement');
+      }
+    }
+  });
+  ev.on('dialogue', ({ text, key }) => {
+    if (key === 'sneeze') audio.play('sneeze');
+    else if (key === 'dozeWarn') audio.play('snore');
+    else audio.babble(text);
+  });
+  ev.on('won', (s) => {
+    audio.play('win');
+    touch.setVisible(false);
+    const { unlocked, newBest } = progress.recordWin(s);
+    hud.showVictory(s, unlocked, newBest);
+  });
+
+  if (!pokiBuild) {
+    // Used by the standalone browser tests.
+    (window as unknown as { __ddg: unknown }).__ddg = { sim, renderer, autopilot, progress, audio, get match() { return match; } };
+  }
 
   let acc = 0;
   let last = performance.now();
   let fpsFrames = 0;
   let fpsTime = 0;
   let gripQueued = false;
+  const lastJumpState = new Map<number, boolean>();
 
   const frame = (now: number) => {
+    requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    if (commercialBreakActive) return;
     fpsFrames++;
     fpsTime += dt;
     if (fpsTime > 2) {
@@ -60,57 +334,100 @@ async function boot() {
     }
 
     // global keys
-    if (input.consume('KeyE')) gripQueued = true;
+    if (input.consume('KeyE') || touch.consumeGrab()) gripQueued = true;
+    if (input.consume('KeyM')) {
+      audio.setVolumes({ muted: !audio.volumes.muted });
+      hud.setMuted(audio.volumes.muted);
+      progress.save();
+    }
     if (input.consume('Escape') || input.consume('KeyP')) {
-      if (sim.phase === 'playing') {
-        sim.pause(true);
-        hud.show('screen-pause');
-      } else if (sim.phase === 'paused') {
-        hud.show(null);
-        sim.pause(false);
-      }
+      if (hud.current === 'screen-pause') resume();
+      else if (sim.phase === 'playing') pause();
+      else if (sim.phase === 'paused') resume();
     }
-    if (input.consume('KeyR') && (sim.phase === 'playing' || sim.phase === 'failed' || sim.phase === 'falling')) {
-      hud.show(null);
-      sim.restartFromCheckpoint();
-    }
+    if (input.consume('KeyR') && (sim.phase === 'playing' || sim.phase === 'failed' || sim.phase === 'falling') && !hud.current?.startsWith('screen-room')) retry();
     if (input.consume('Enter')) {
-      if (sim.phase === 'ready') play();
-      else if (sim.phase === 'failed') {
-        hud.show(null);
-        sim.restartFromCheckpoint();
-      } else if (sim.phase === 'won') {
-        hud.show(null);
-        sim.restartLevel();
-      }
+      if (sim.phase === 'ready' && hud.current === 'screen-title') startPlaying();
+      else if (sim.phase === 'failed') retry();
+      else if (sim.phase === 'won') restartLevel();
     }
+    if (commercialBreakActive) return;
 
     // camera
-    renderer.camYaw -= input.mouseDX * 0.0035;
-    renderer.camPitch = Math.max(0.12, Math.min(1.1, renderer.camPitch + input.mouseDY * 0.0025));
+    renderer.camYaw -= (input.mouseDX + touch.camDX * 1.6) * 0.0035;
+    renderer.camPitch = Math.max(0.12, Math.min(1.1, renderer.camPitch + (input.mouseDY + touch.camDY) * 0.0025));
     input.mouseDX = input.mouseDY = 0;
+    touch.camDX = touch.camDY = 0;
     if (input.isDown('ArrowLeft')) renderer.camYaw += dt * 2;
     if (input.isDown('ArrowRight')) renderer.camYaw -= dt * 2;
 
+    const client = simulate(dt);
+    draw(dt, client);
+    syncPokiGameplay();
+  };
+
+  /** Fixed-step simulation (and networking). Returns true when this screen is a network client. */
+  const simulate = (dt: number): boolean => {
     acc += dt;
     let steps = 0;
+    const client = !!(match?.started && match.role === 'client');
     while (acc >= T.fixedDt && steps < T.maxStepsPerFrame) {
       let inp: PlayerInput;
-      if (autopilot) inp = autopilot.input();
+      if (autopilot && !match) inp = autopilot.input();
       else {
-        inp = input.sample(renderer.camYaw, sim.tick, gripQueued);
+        inp = input.sample(renderer.camYaw, sim.tick, gripQueued && hud.current === null, touch);
         gripQueued = false;
       }
-      sim.step([inp]);
+      if (client) match!.sendInput(inp);
+      else if (match?.started) {
+        sim.step(match.buildInputs(inp));
+        match.afterStep();
+      } else sim.step([inp]);
+      // jump sounds for anyone leaving the ground
+      for (const p of sim.players) {
+        const air = !p.onGround && p.body.linvel().y > 3;
+        if (air && !lastJumpState.get(p.id) && p.id === sim.localIndex) audio.play('jump');
+        lastJumpState.set(p.id, air);
+      }
       acc -= T.fixedDt;
       steps++;
     }
     if (steps === T.maxStepsPerFrame) acc = 0;
-    renderer.render(acc / T.fixedDt, dt);
-    hud.update(dt, renderer.worldToScreen(renderer.grandmaHeadWorld));
-    requestAnimationFrame(frame);
+    return client;
+  };
+
+  const draw = (dt: number, client: boolean) => {
+    if (sim.phase === 'playing') audio.chairStrain(sim.tiltDeg);
+    let alpha = acc / T.fixedDt;
+    if (client) alpha = match!.updateClient(dt);
+    if (match?.started) {
+      const peers = match.slots.filter((s) => s.kind === 'human').length;
+      const lat = match.hostId && !match.isHost() ? match.transport.latency(match.hostId) : null;
+      netBadge.textContent = `${match.isHost() ? '👑 Host' : '🌐 Online'} · ${peers} player${peers > 1 ? 's' : ''} · room ${match.code}${lat !== null ? ` · ${Math.round(lat)} ms` : ''}`;
+    }
+    renderer.render(alpha, dt);
+    hud.update(dt, renderer.worldToScreen(renderer.grandmaHeadWorld), input.isDown('KeyQ') || touch.stabilise);
   };
   requestAnimationFrame(frame);
+
+  // Browsers pause animation frames in background tabs. If the HOST alt-tabs, everyone would
+  // freeze — so a tiny worker keeps the simulation + snapshots ticking while the tab is hidden.
+  try {
+    const src = 'setInterval(() => postMessage(0), 16);';
+    const ticker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    let lastBg = performance.now();
+    ticker.onmessage = () => {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - lastBg) / 1000);
+      lastBg = now;
+      if (document.hidden && match?.started && match.isHost()) {
+        last = now; // keep the rAF clock in step for when the tab comes back
+        simulate(dt);
+      }
+    };
+  } catch {
+    /* workers unavailable: the host simply pauses while hidden */
+  }
 }
 
 boot().catch((e) => {

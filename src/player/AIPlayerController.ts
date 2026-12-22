@@ -25,7 +25,7 @@ export class AIPlayerController {
   ) {}
 
   private targetHandle(): HandleId {
-    const leader = this.sim.human;
+    const leader = this.sim.leader;
     const taken = new Set(this.sim.players.filter((p) => p !== this.player && p.handle).map((p) => p.handle!));
     let pref: HandleId;
     if (leader.handle) pref = DIAGONAL[leader.handle];
@@ -51,7 +51,7 @@ export class AIPlayerController {
   think(dt: number): PlayerInput {
     const sim = this.sim;
     const me = this.player;
-    const leader = sim.human;
+    const leader = sim.leader;
     const inp = emptyInput();
     inp.sequence = ++this.seq;
     inp.tick = sim.tick;

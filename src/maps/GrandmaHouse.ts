@@ -1,10 +1,9 @@
 /**
- * World 1 test room: "Grandma's Living Room".
- * The course runs from the armchair at z = 0 towards the front door at z = -44.
- * All dimensions are half-extents. Pure data — the Simulation builds colliders from it,
- * the Renderer builds placeholder meshes from it.
+ * World 1: "Grandma's House" — living room → kitchen → hallway → front door.
+ * The course runs along -Z. All box sizes are half-extents. Pure data:
+ * the Simulation builds colliders from it, the Renderer builds placeholder meshes from it.
  */
-export type BoxKind = 'floor' | 'wall' | 'sofa' | 'shelf' | 'hurdle' | 'decor' | 'rug';
+export type BoxKind = 'floor' | 'wall' | 'sofa' | 'shelf' | 'hurdle' | 'decor' | 'rug' | 'ramp' | 'counter' | 'puddle';
 
 export interface StaticBox {
   name: string;
@@ -13,40 +12,153 @@ export interface StaticBox {
   half: [number, number, number];
   color: number;
   collide?: boolean; // default true
+  rotX?: number; // radians, for ramps
 }
 
 export interface CheckpointDef {
   z: number; // reached when the chair centre passes this line (moving -Z)
   spawn: { x: number; z: number };
+  name: string;
 }
 
-export const ROOM = { halfWidth: 6, zStart: 4, zEnd: -44 };
+/** Kinematic hazards. Their pose is a pure function of time (see maps/Movers.ts). */
+export type MoverMotion =
+  | { type: 'sweepX'; z: number; y: number; amp: number; omega: number; phase?: number }
+  | { type: 'door'; z: number; y: number; side: -1 | 1; closedX: number; openX: number; period: number; phase?: number }
+  | { type: 'pendulum'; pivot: [number, number, number]; length: number; amp: number; omega: number };
+
+export interface MoverDef {
+  name: string;
+  model: 'truck' | 'door' | 'lamp' | 'ball';
+  shape: { box: [number, number, number] } | { ball: number };
+  motion: MoverMotion;
+  knock: boolean; // knocks players over on contact
+  color: number;
+}
+
+export interface ZoneDef {
+  x0: number;
+  x1: number;
+  z0: number; // z0 > z1
+  z1: number;
+}
+
+export const ROOM = { halfWidth: 6, zStart: 4, zEnd: -74 };
+
+const WALL = 0xf6d6e0;
+const KITCHEN_WALL = 0xd9f0e6;
+const HALL_WALL = 0xfff0c2;
 
 export const GRANDMA_HOUSE = {
-  name: "Grandma's Living Room",
+  name: "Grandma's House",
   start: { x: 0, z: 0 },
-  checkpoints: [{ z: -24, spawn: { x: 0, z: -25.5 } }] as CheckpointDef[],
-  finishZ: -39.5,
-  truck: { z: -19, half: [0.9, 0.45, 0.6] as [number, number, number] },
-  hurdleZ: -31,
+  livingRoom: {
+    steadyStartZ: -2.2,
+    truckApproachZ: -14,
+    truckClearZ: -21,
+    runner: [[0, 2], [0, -4], [3.4, -6.2], [3.4, -10], [-3.4, -11.5], [-3.4, -15.2], [0, -15.8]] as [number, number][],
+  },
+  checkpoints: [
+    { z: -24, spawn: { x: 0, z: -25.2 }, name: 'Kitchen' },
+    { z: -46, spawn: { x: 0, z: -47.5 }, name: 'Hallway' },
+  ] as CheckpointDef[],
+  finishZ: -70.5,
+  hurdles: [-67] as number[],
+  slippery: [{ x0: -3.2, x1: 3.2, z0: -31, z1: -35.5 }] as ZoneDef[],
+  cookies: [
+    { x: 3.4, z: -10.5 },
+    { x: -3.4, z: -15.5 },
+    { x: 0, z: -22 },
+    { x: 0, z: -33.2 },
+    { x: 2.5, z: -42.5 },
+    { x: 0, z: -54.7 },
+    { x: -2, z: -63.5 },
+    { x: 0, z: -69.5 },
+  ],
+  movers: [
+    {
+      name: 'truck',
+      model: 'truck',
+      shape: { box: [0.9, 0.45, 0.6] },
+      motion: { type: 'sweepX', z: -19, y: 0.45, amp: 4.2, omega: 0.9 },
+      knock: true,
+      color: 0xffcf3a,
+    },
+    {
+      name: 'doorL',
+      model: 'door',
+      shape: { box: [0.85, 1.25, 0.08] },
+      motion: { type: 'door', z: -28, y: 1.25, side: -1, closedX: -0.82, openX: -2.6, period: 5.5 },
+      knock: false,
+      color: 0x7fc8f8,
+    },
+    {
+      name: 'doorR',
+      model: 'door',
+      shape: { box: [0.85, 1.25, 0.08] },
+      motion: { type: 'door', z: -28, y: 1.25, side: 1, closedX: 0.82, openX: 2.6, period: 5.5 },
+      knock: false,
+      color: 0x7fc8f8,
+    },
+    {
+      name: 'lamp',
+      model: 'lamp',
+      shape: { ball: 0.38 },
+      motion: { type: 'pendulum', pivot: [0, 3.3, -40.5], length: 1.95, amp: 1.0, omega: 1.6 },
+      knock: true,
+      color: 0xffe28a,
+    },
+    {
+      name: 'ballA',
+      model: 'ball',
+      shape: { ball: 0.45 },
+      motion: { type: 'sweepX', z: -61.5, y: 0.45, amp: 4.8, omega: 1.3 },
+      knock: true,
+      color: 0xff6b6b,
+    },
+    {
+      name: 'ballB',
+      model: 'ball',
+      shape: { ball: 0.45 },
+      motion: { type: 'sweepX', z: -63, y: 0.45, amp: 4.8, omega: 1.3, phase: Math.PI },
+      knock: true,
+      color: 0x4dabf7,
+    },
+  ] as MoverDef[],
   boxes: [
-    { name: 'floor', kind: 'floor', pos: [0, -0.5, -20], half: [7, 0.5, 25], color: 0xe9c89b },
-    { name: 'wallL', kind: 'wall', pos: [-6.25, 1.5, -20], half: [0.25, 1.5, 24.5], color: 0xf6d6e0 },
-    { name: 'wallR', kind: 'wall', pos: [6.25, 1.5, -20], half: [0.25, 1.5, 24.5], color: 0xf6d6e0 },
-    { name: 'wallBack', kind: 'wall', pos: [0, 1.5, 4.25], half: [6.5, 1.5, 0.25], color: 0xf6d6e0 },
-    { name: 'wallFront', kind: 'wall', pos: [0, 1.5, -44.25], half: [6.5, 1.5, 0.25], color: 0xf6d6e0 },
+    { name: 'floor', kind: 'floor', pos: [0, -0.5, -35], half: [7, 0.5, 40], color: 0xe9c89b },
+    // outer walls (three colour bands = three rooms)
+    { name: 'wallL1', kind: 'wall', pos: [-6.25, 1.5, -12], half: [0.25, 1.5, 16.5], color: WALL },
+    { name: 'wallR1', kind: 'wall', pos: [6.25, 1.5, -12], half: [0.25, 1.5, 16.5], color: WALL },
+    { name: 'wallL2', kind: 'wall', pos: [-6.25, 1.5, -38], half: [0.25, 1.5, 9.5], color: KITCHEN_WALL },
+    { name: 'wallR2', kind: 'wall', pos: [6.25, 1.5, -38], half: [0.25, 1.5, 9.5], color: KITCHEN_WALL },
+    { name: 'wallL3', kind: 'wall', pos: [-6.25, 1.5, -61], half: [0.25, 1.5, 13.5], color: HALL_WALL },
+    { name: 'wallR3', kind: 'wall', pos: [6.25, 1.5, -61], half: [0.25, 1.5, 13.5], color: HALL_WALL },
+    { name: 'wallBack', kind: 'wall', pos: [0, 1.5, 4.25], half: [6.5, 1.5, 0.25], color: WALL },
+    { name: 'wallFront', kind: 'wall', pos: [0, 1.5, -74.25], half: [6.5, 1.5, 0.25], color: HALL_WALL },
 
-    // Obstacle 1 — furniture slalom (sofa from the left, bookshelf from the right)
+    // ── Living room ──
     { name: 'sofa', kind: 'sofa', pos: [-2.7, 0.45, -8], half: [3.3, 0.45, 0.6], color: 0x6bbf9a },
     { name: 'shelf', kind: 'shelf', pos: [2.7, 0.7, -13.5], half: [3.3, 0.7, 0.4], color: 0x9c6b45 },
 
-    // Obstacle 3 — knitting-basket hurdle: everybody jumps
-    { name: 'baskets', kind: 'hurdle', pos: [0, 0.2, -31], half: [6, 0.2, 0.25], color: 0xd98c3a },
+    // ── Kitchen: partition wall with automatic sliding doors ──
+    { name: 'partL', kind: 'wall', pos: [-3.8, 1.5, -28], half: [2.2, 1.5, 0.15], color: KITCHEN_WALL },
+    { name: 'partR', kind: 'wall', pos: [3.8, 1.5, -28], half: [2.2, 1.5, 0.15], color: KITCHEN_WALL },
+    { name: 'counterL', kind: 'counter', pos: [-5.2, 0.5, -38], half: [0.8, 0.5, 4], color: 0xf2f2f2 },
+    { name: 'counterR', kind: 'counter', pos: [5.2, 0.5, -42], half: [0.8, 0.5, 3], color: 0xf2f2f2 },
+    { name: 'milk', kind: 'puddle', pos: [0, 0.006, -33.25], half: [3.2, 0.006, 2.25], color: 0xffffff, collide: false },
 
-    // Decorative, non-colliding
-    { name: 'rug1', kind: 'rug', pos: [0, 0.005, -3], half: [2.5, 0.005, 2.5], color: 0xc4495c, collide: false },
-    { name: 'rug2', kind: 'rug', pos: [0, 0.005, -27.5], half: [3, 0.005, 1.6], color: 0x4a74c4, collide: false },
-    { name: 'rug3', kind: 'rug', pos: [0, 0.005, -41.5], half: [3, 0.005, 2], color: 0x5fb35f, collide: false },
+    // ── Hallway: doorstep landing (ramp up, platform, ramp down) and basket hurdle ──
+    { name: 'partHall', kind: 'wall', pos: [-4.6, 1.5, -48.5], half: [1.4, 1.5, 0.15], color: HALL_WALL },
+    { name: 'partHall2', kind: 'wall', pos: [4.6, 1.5, -48.5], half: [1.4, 1.5, 0.15], color: HALL_WALL },
+    { name: 'rampUp', kind: 'ramp', pos: [0, -0.02, -52.25], half: [3.5, 0.2, 1.3], color: 0xb07a4a, rotX: 0.14 },
+    { name: 'landing', kind: 'ramp', pos: [0, 0.16, -54.75], half: [3.5, 0.2, 1.3], color: 0xc48b55 },
+    { name: 'rampDown', kind: 'ramp', pos: [0, -0.02, -57.25], half: [3.5, 0.2, 1.3], color: 0xb07a4a, rotX: -0.14 },
+    { name: 'baskets', kind: 'hurdle', pos: [0, 0.2, -67], half: [6, 0.2, 0.25], color: 0xd98c3a },
+
+    // decorative, non-colliding
+    { name: 'rug2', kind: 'rug', pos: [0, 0.005, -45], half: [3, 0.005, 1.6], color: 0x4a74c4, collide: false },
+    { name: 'rug3', kind: 'rug', pos: [0, 0.005, -72], half: [3, 0.005, 1.8], color: 0x5fb35f, collide: false },
   ] as StaticBox[],
 };
 

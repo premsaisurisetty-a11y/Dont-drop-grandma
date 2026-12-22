@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>DON'T DROP GRANDMA!</title>
-    <meta name="claude:search" content="A playable 3D browser game prototype where you and a robot teammate carry a grandma on a sedan chair through a cartoon living room. Steer, jump and stabilise with the keyboard to dodge furniture, a toy truck and a basket hurdle without dropping her. Colourful low-poly physics comedy in the style of co-op party games." />
+    <meta name="claude:search" content="A playable 3D browser game where you and up to three robot teammates carry a grandma on a sedan chair through her cartoon house. Steer, jump and stabilise with keyboard or touch to dodge furniture, sliding doors, a swinging lamp and rolling toys, collect cookies, and rescue her flying wig without dropping her. Colourful low-poly physics comedy in the style of co-op party games." />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👵</text></svg>" />
   </head>
   <body>
@@ -21,8 +21,9 @@
         </div>
       </div>
       <div id="top-center" class="panel">
-        <div id="timer">0:00.0</div>
-        <div id="progress"><div id="progress-fill"></div><div id="progress-cp"></div><span id="progress-door">🚪</span></div>
+        <div class="top-row"><span id="timer">0:00.0</span><span id="cookie-count">🍪 0/8</span></div>
+        <div id="progress"><div id="progress-fill"></div><span id="progress-door">🚪</span></div>
+        <div id="room-name"></div>
       </div>
       <div id="right-col">
         <div class="panel balance-panel">
@@ -30,12 +31,29 @@
           <div id="balance"><div class="ring"></div><div id="balance-dot"></div></div>
         </div>
         <div id="grips" class="panel"></div>
+        <button id="btn-mute" class="icon-btn" aria-label="Mute">🔊</button>
       </div>
-      <div id="prompt"></div>
-      <div id="emergency"><div class="title">GRANDMA IS SLIPPING!</div><div class="bar"><div id="emergency-bar"></div></div></div>
+      <div id="surprise" class="panel"></div>
+      <div id="prompt" role="status" aria-live="polite"></div>
+      <div id="emergency"><div class="title">GRANDMA IS SLIPPING!</div><div class="sub">HOLD Q / STEADY AND LEVEL THE CHAIR</div><div class="bar"><div id="emergency-bar"></div></div></div>
+      <div id="tantrum-banner">SLIPPER TANTRUM!</div>
       <div id="toast"></div>
+      <div id="achieve-toast"></div>
       <div id="speech"></div>
-      <div id="controls-hint">WASD move · SPACE jump · E grab · Q stabilise · SHIFT sprint · R retry · ESC pause</div>
+      <div id="net-badge"></div>
+      <div id="controls-hint">WASD move · SPACE jump · E grab · Q stabilise · SHIFT sprint · R retry · M mute · ESC pause</div>
+    </div>
+
+    <!-- Touch controls (shown on touch devices) -->
+    <div id="touch">
+      <div id="stick-base"><div id="stick-knob"></div></div>
+      <div id="touch-buttons">
+        <button id="t-grab" class="tbtn">GRAB</button>
+        <button id="t-steady" class="tbtn">STEADY</button>
+        <button id="t-run" class="tbtn small">RUN</button>
+        <button id="t-jump" class="tbtn big">JUMP</button>
+      </div>
+      <button id="t-pause" class="icon-btn touch-pause" aria-label="Pause">⏸</button>
     </div>
 
     <!-- Screens -->
@@ -43,7 +61,15 @@
       <div class="card title-card">
         <div class="logo">DON'T DROP<br /><span>GRANDMA!</span></div>
         <div class="tagline">One Grandma. Four Idiots. Zero Coordination.</div>
-        <div class="howto">
+        <div class="team">
+          <span class="label">TEAM SIZE</span>
+          <div class="chips" id="team-chips">
+            <button class="chip" data-ai="1">👤🤖 Duo</button>
+            <button class="chip" data-ai="2">👤🤖🤖 Trio</button>
+            <button class="chip" data-ai="3">👤🤖🤖🤖 Squad</button>
+          </div>
+        </div>
+        <div class="howto keys-only">
           <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
           <div><kbd>E</kbd> Grab / release handle</div>
           <div><kbd>SPACE</kbd> Jump (together!)</div>
@@ -51,9 +77,54 @@
           <div><kbd>SHIFT</kbd> Sprint (drains grip)</div>
           <div><kbd>Mouse</kbd> / <kbd>←</kbd><kbd>→</kbd> Camera</div>
         </div>
-        <p class="goal">Carry Grandma across the living room to the front door. Blue Bot carries the other end.</p>
-        <button id="btn-play" class="btn big">PLAY</button>
-        <div class="proto">Prototype · Phase 1–2 · placeholder art</div>
+        <p class="goal">Carry Grandma through her house to the front door. Grab cookies, rescue her wig, and whatever you do… don't drop her.</p>
+        <div class="play-row">
+          <button id="btn-play" class="btn big">PLAY SOLO</button>
+          <button id="btn-online" class="btn big alt">PLAY WITH FRIENDS</button>
+        </div>
+        <div id="title-stats" class="title-stats"></div>
+        <button id="btn-achievements" class="btn small-btn">🏆 Achievements</button>
+      </div>
+    </div>
+    <div id="screen-online" class="screen">
+      <div class="card">
+        <div class="headline">PLAY WITH FRIENDS</div>
+        <p class="goal">Up to 4 players. No accounts. Bots fill any empty handles.</p>
+        <button id="btn-create" class="btn big">CREATE ROOM</button>
+        <button id="btn-quick" class="btn">⚡ Quick Play (join anyone)</button>
+        <div class="join-row">
+          <input id="join-code" maxlength="8" placeholder="ROOM CODE" autocomplete="off" spellcheck="false" />
+          <button id="btn-join" class="btn">Join</button>
+        </div>
+        <div id="online-status" class="net-status"></div>
+        <button id="btn-online-back" class="btn small-btn">Back</button>
+      </div>
+    </div>
+    <div id="screen-room" class="screen">
+      <div class="card">
+        <span class="label">ROOM CODE</span>
+        <div id="room-code" class="room-code">----</div>
+        <button id="btn-copy" class="btn small-btn">📋 Copy invite link</button>
+        <div id="room-slots" class="room-slots"></div>
+        <div id="room-team" class="team">
+          <span class="label">TEAM SIZE (BOTS FILL THE REST)</span>
+          <div class="chips" id="room-team-chips">
+            <button class="chip" data-size="2">2</button>
+            <button class="chip" data-size="3">3</button>
+            <button class="chip" data-size="4">4</button>
+          </div>
+        </div>
+        <button id="btn-ready" class="btn big">I'M READY</button>
+        <button id="btn-start" class="btn big">START</button>
+        <div id="room-status" class="net-status"></div>
+        <button id="btn-room-leave" class="btn small-btn">Leave room</button>
+      </div>
+    </div>
+    <div id="screen-achievements" class="screen">
+      <div class="card">
+        <div class="headline">ACHIEVEMENTS</div>
+        <div id="achievement-list" class="achievement-list"></div>
+        <button id="btn-ach-back" class="btn">Back</button>
       </div>
     </div>
     <div id="screen-fail" class="screen">
@@ -68,21 +139,32 @@
       <div class="card">
         <div id="win-stars" class="stars">★★★</div>
         <div class="headline">GRANDMA DELIVERED!</div>
+        <div id="win-best" class="new-best">NEW BEST TIME!</div>
         <div class="stats">
           <div><span>Time</span><b id="win-time"></b></div>
           <div><span>Drops</span><b id="win-drops"></b></div>
+          <div><span>Cookies</span><b id="win-cookies"></b></div>
           <div><span>Checkpoints</span><b id="win-cp"></b></div>
           <div><span>Teamwork</span><b id="win-team"></b></div>
+          <div><span>Catches</span><b id="win-catches"></b></div>
         </div>
-        <button id="btn-replay" class="btn big">REPLAY</button>
-        <button id="btn-next" class="btn">Next level</button>
+        <div id="win-achievements" class="win-achievements"></div>
+        <button id="btn-replay" class="btn big">PLAY AGAIN</button>
+        <button id="btn-menu-win" class="btn">Main menu</button>
       </div>
     </div>
     <div id="screen-pause" class="screen">
       <div class="card">
         <div class="headline">PAUSED</div>
+        <div class="sliders">
+          <label>Master <input type="range" id="vol-master" min="0" max="1" step="0.05" /></label>
+          <label>Music <input type="range" id="vol-music" min="0" max="1" step="0.05" /></label>
+          <label>Sound effects <input type="range" id="vol-sfx" min="0" max="1" step="0.05" /></label>
+          <label>Grandma's voice <input type="range" id="vol-voice" min="0" max="1" step="0.05" /></label>
+        </div>
         <button id="btn-resume" class="btn big">RESUME</button>
         <button id="btn-pause-restart" class="btn">Restart level</button>
+        <button id="btn-pause-menu" class="btn">Main menu</button>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

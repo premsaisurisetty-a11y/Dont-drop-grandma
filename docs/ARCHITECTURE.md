@@ -16,7 +16,7 @@
             └────────────────────────────────────────────────────────────┘
 ```
 
-**Why a headless Simulation?** It runs identically in Node (tests) and the browser, and it is exactly what the host browser will run in Phase 4: clients send `PlayerInput`, the host steps the sim and broadcasts snapshots. `PlayerInput` already matches the protocol in the master prompt.
+**Why a headless Simulation?** It runs identically in Node (tests) and the browser, and it is exactly what the host runs online: clients send `PlayerInput`, the host steps the sim and broadcasts snapshots. On clients the same class runs with `remote = true`: it doesn't simulate, it only mirrors snapshots, so the renderer and HUD work unchanged. See `docs/NETWORK_PROTOCOL.md`.
 
 ## Carrying model (src/sim/Simulation.ts → `applyCarrying`)
 
@@ -44,9 +44,17 @@ tilt > 15° → slip builds (wall impacts add slip too) → slip = 1 → **emerg
 | Chair | `chair/BalanceSystem.ts`, `chair/GripSystem.ts` (pure functions) |
 | Grandma | `grandma/RageSystem.ts`, `grandma/DialogueSystem.ts` |
 | Players | `player/AIPlayerController.ts` |
-| Map | `maps/GrandmaHouse.ts` (pure data) |
-| Rendering | `rendering/Renderer.ts`, `rendering/Models.ts` (placeholder primitives) |
-| UI / input | `ui/HUD.ts`, `input/KeyboardInput.ts`, `index.html`, `styles/main.css` |
+| Map | `maps/GrandmaHouse.ts` (pure data), `maps/Movers.ts` (pure hazard motion) |
+| Surprises | `grandma/GrandmaSurprises.ts` (telegraphed weight shifts, returns torques) |
+| Audio | `audio/AudioManager.ts` (Web Audio synthesis, no files) |
+| Storage | `storage/ProgressManager.ts` (localStorage, guarded) |
+| Rendering | `rendering/Renderer.ts`, `rendering/Models.ts` (original procedural characters and props) |
+| UI / input | `ui/HUD.ts`, `input/KeyboardInput.ts`, `input/TouchInput.ts`, `index.html`, `styles/main.css` |
+| Multiplayer | `multiplayer/MatchManager.ts` (lobby, host authority, migration), `NetworkProtocol.ts`, `Snapshot.ts`, `NetworkTransport.ts`, `NetlibTransport.ts`, `LocalTransport.ts`; `ui/LobbyScreen.ts`; `config/network.ts` |
 | Dev | `dev/Autopilot.ts` (scripted player for tests and `?autopilot`) |
 
-The master prompt's folder layout was simplified for the prototype. Carrying lives inside `Simulation` until a second consumer needs it split out. The multiplayer, audio, platform and storage folders arrive with their phases.
+The master prompt's folder layout was simplified for the prototype. Carrying lives inside `Simulation` until a second consumer needs it split out. The platform (Poki SDK) folder arrives with Phase 8.
+
+## Hazards
+
+Moving hazards are kinematic bodies whose pose is a pure function of time (`maps/Movers.ts`: `sweepX`, `door`, `pendulum`). That keeps them deterministic, which multiplayer needs: every peer can compute the same pose from the shared clock instead of syncing it. Hazards flagged `knock` stun players and cost them grip.

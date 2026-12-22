@@ -2,11 +2,23 @@ import * as THREE from 'three';
 import type { Simulation, SimPlayer, Tracked } from '../sim/Simulation';
 import type { StaticBox } from '../maps/GrandmaHouse';
 import { TUNING as T } from '../config/tuning';
-import { makeChair, makeGrandma, makePlayer, makeTruck, type GrandmaModel, type PlayerModel } from './Models';
+import { makeBall, makeChair, makeCookie, makeDoor, makeGrandma, makeLamp, makeLooseWig, makePlayer, makeTruck, type GrandmaModel, type PlayerModel } from './Models';
 
 const _p = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
+const up = new THREE.Vector3(0, 1, 0);
+const segmentDirection = new THREE.Vector3();
+const handlePoint = new THREE.Vector3();
+const wrist = new THREE.Vector3();
+const elbow = new THREE.Vector3();
+
+function poseSegment(part: THREE.Mesh, from: THREE.Vector3, to: THREE.Vector3): void {
+  segmentDirection.subVectors(to, from);
+  part.position.addVectors(from, to).multiplyScalar(0.5);
+  part.scale.y = Math.max(0.001, segmentDirection.length());
+  part.quaternion.setFromUnitVectors(up, segmentDirection.normalize());
+}
 
 function lerpTrack(t: Tracked, alpha: number, outP: THREE.Vector3, outQ: THREE.Quaternion): void {
   outP.set(
@@ -31,8 +43,10 @@ export class Renderer {
   private chair = makeChair();
   private grandma: GrandmaModel = makeGrandma();
   private players: PlayerModel[] = [];
-  private truck: THREE.Group;
-  private cpFlag = new THREE.Group();
+  private movers: { obj: THREE.Object3D; cord: THREE.Line | null }[] = [];
+  private cookies: THREE.Group[] = [];
+  private looseWig = makeLooseWig();
+  private cpFlags: THREE.MeshStandardMaterial[] = [];
   private handleMarkers: THREE.Mesh[] = [];
   readonly grandmaHeadWorld = new THREE.Vector3();
   private pixelRatioCap: number;
@@ -70,17 +84,35 @@ export class Renderer {
     this.sun = sun;
 
     for (const b of sim.level.boxes) this.scene.add(this.buildBox(b));
+    this.buildLivingRoomRunner();
     this.buildDecor();
 
     this.scene.add(this.chair);
     this.scene.add(this.grandma.root);
-    for (const p of sim.players) {
-      const m = makePlayer(p.color, T.player.radius, T.player.halfHeight);
-      this.players.push(m);
-      this.scene.add(m.root);
+    this.syncPlayers();
+    for (const m of sim.movers) {
+      const d = m.def;
+      let obj: THREE.Object3D;
+      if (d.model === 'truck' && 'box' in d.shape) obj = makeTruck(d.shape.box);
+      else if (d.model === 'door' && 'box' in d.shape) obj = makeDoor(d.shape.box, d.color);
+      else if (d.model === 'lamp' && 'ball' in d.shape) obj = makeLamp(d.shape.ball, d.color);
+      else obj = makeBall('ball' in d.shape ? d.shape.ball : 0.4, d.color);
+      this.scene.add(obj);
+      let cord: THREE.Line | null = null;
+      if (d.motion.type === 'pendulum') {
+        cord = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x333333 }));
+        this.scene.add(cord);
+      }
+      this.movers.push({ obj, cord });
     }
-    this.truck = makeTruck(sim.level.truck.half);
-    this.scene.add(this.truck);
+    for (const c of sim.level.cookies) {
+      const m = makeCookie();
+      m.position.set(c.x, 0.55, c.z);
+      this.cookies.push(m);
+      this.scene.add(m);
+    }
+    this.looseWig.visible = false;
+    this.scene.add(this.looseWig);
 
     // handle markers (glow when a handle is free and you're close)
     for (let i = 0; i < 4; i++) {
@@ -102,10 +134,14 @@ export class Renderer {
     const [hx, hy, hz] = b.half;
     const g = new THREE.Group();
     g.position.set(...b.pos);
-    const m = new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.85 });
+    if (b.rotX) g.rotation.x = b.rotX;
+    const m =
+      b.kind === 'puddle'
+        ? new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.85 })
+        : new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.85 });
     const box = new THREE.Mesh(new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2), m);
     box.receiveShadow = true;
-    box.castShadow = b.kind !== 'floor' && b.kind !== 'wall' && b.kind !== 'rug';
+    box.castShadow = !['floor', 'wall', 'rug', 'puddle'].includes(b.kind);
     g.add(box);
     if (b.kind === 'floor') {
       // floorboards
@@ -130,28 +166,55 @@ export class Renderer {
     }
     if (b.kind === 'sofa') {
       const cush = new THREE.MeshStandardMaterial({ color: 0x8fdcb8, roughness: 1 });
-      for (let i = -2; i <= 2; i++) {
-        const c = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.25, 0.9), cush);
-        c.position.set(i * 1.3, hy + 0.1, -0.05);
+      const width = (2 * hx - 0.5) / 4;
+      for (let i = 0; i < 4; i++) {
+        const c = new THREE.Mesh(new THREE.BoxGeometry(width - 0.04, 0.23, 1), cush);
+        c.position.set((i - 1.5) * width, hy + 0.1, 0.06);
         c.castShadow = true;
         g.add(c);
       }
+      for (const side of [-1, 1]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.4, hz * 2), m);
+        arm.position.set(side * (hx - 0.14), hy + 0.18, 0);
+        arm.castShadow = true;
+        g.add(arm);
+      }
       const back = new THREE.Mesh(new THREE.BoxGeometry(hx * 2, 0.7, 0.3), m);
-      back.position.set(0, hy + 0.3, hz - 0.15);
+      back.position.set(0, hy + 0.3, -hz + 0.15);
       back.castShadow = true;
       g.add(back);
     }
     if (b.kind === 'shelf') {
       const colors = [0xe74c3c, 0x3498db, 0xf1c40f, 0x9b59b6, 0x2ecc71];
-      for (let i = 0; i < 18; i++) {
+      for (let i = 0; i < 9; i++) {
         const bk = new THREE.Mesh(
           new THREE.BoxGeometry(0.12 + (i % 3) * 0.04, 0.35 + (i % 4) * 0.05, 0.5),
           new THREE.MeshStandardMaterial({ color: colors[i % colors.length]! }),
         );
-        bk.position.set(-hx + 0.3 + i * 0.36, hy + 0.18 + (i % 4) * 0.025, 0);
+        bk.position.set(-hx + (i + 0.5) * (2 * hx / 9), hy + 0.18 + (i % 4) * 0.025, 0);
         bk.castShadow = true;
         g.add(bk);
       }
+    }
+    if (b.kind === 'counter') {
+      const top = new THREE.Mesh(new THREE.BoxGeometry(hx * 2 + 0.08, 0.06, hz * 2 + 0.08), new THREE.MeshStandardMaterial({ color: 0x8fb3c9, roughness: 0.3 }));
+      top.position.y = hy + 0.03;
+      g.add(top);
+      const pots = [0xe74c3c, 0xf1c40f, 0x2ecc71];
+      for (let i = 0; i < 3; i++) {
+        const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.22, 12), new THREE.MeshStandardMaterial({ color: pots[i]! }));
+        pot.position.set(0, hy + 0.17, -hz + 1 + i * (hz - 0.5));
+        pot.castShadow = true;
+        g.add(pot);
+      }
+    }
+    if (b.kind === 'puddle') {
+      // a toppled milk carton at the edge of the spill
+      const carton = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.55), new THREE.MeshStandardMaterial({ color: 0x5fa8ff }));
+      carton.position.set(hx - 0.4, 0.15, -hz + 0.6);
+      carton.rotation.y = 0.6;
+      carton.castShadow = true;
+      g.add(carton);
     }
     if (b.kind === 'hurdle') {
       const yarn = [0xe74c3c, 0x3498db, 0xf1c40f, 0x9b59b6, 0x2ecc71, 0xff7fbf];
@@ -168,23 +231,77 @@ export class Renderer {
     return g;
   }
 
+  private buildLivingRoomRunner(): void {
+    const route = this.sim.level.livingRoom.runner;
+    for (const [width, y, color] of [[1.45, 0.015, 0xf0be78], [1.32, 0.018, 0x9f3653]] as const) {
+      const vertices: number[] = [];
+      const indices: number[] = [];
+      route.forEach(([x, z], i) => {
+        vertices.push(x - width, y, z, x + width, y, z);
+        if (i > 0) {
+          const j = (i - 1) * 2;
+          indices.push(j, j + 1, j + 2, j + 1, j + 3, j + 2);
+        }
+      });
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      const rug = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 1 }));
+      rug.receiveShadow = true;
+      this.scene.add(rug);
+    }
+
+    const chevron = new THREE.Shape();
+    chevron.moveTo(-0.32, 0);
+    chevron.lineTo(0, 0.27);
+    chevron.lineTo(0.32, 0);
+    chevron.lineTo(0.32, -0.13);
+    chevron.lineTo(0, 0.13);
+    chevron.lineTo(-0.32, -0.13);
+    chevron.closePath();
+    const geometry = new THREE.ShapeGeometry(chevron);
+    geometry.rotateX(-Math.PI / 2);
+    const stitch = new THREE.MeshBasicMaterial({ color: 0xffda95 });
+    for (let i = 1; i < route.length; i++) {
+      const [fromX, fromZ] = route[i - 1]!;
+      const [toX, toZ] = route[i]!;
+      const arrow = new THREE.Mesh(geometry, stitch);
+      arrow.position.set((fromX + toX) / 2, 0.023, (fromZ + toZ) / 2);
+      arrow.rotation.y = Math.atan2(fromX - toX, fromZ - toZ);
+      this.scene.add(arrow);
+    }
+  }
+
   private buildDecor(): void {
     // windows (emissive panes) along the walls for colour
     const pane = new THREE.MeshBasicMaterial({ color: 0xbfe6ff });
-    for (const z of [-6, -18, -30, -40]) {
+    const windowTrim = new THREE.MeshBasicMaterial({ color: 0xffecd7 });
+    const windowFrame = new THREE.PlaneGeometry(2.16, 1.26);
+    const mullion = new THREE.PlaneGeometry(0.055, 1.1);
+    const crossbar = new THREE.PlaneGeometry(2, 0.055);
+    for (const z of [-6, -18, -36, -44, -52, -62, -70]) {
       for (const x of [-5.99, 5.99]) {
         const w = new THREE.Mesh(new THREE.PlaneGeometry(2, 1.1), pane);
         w.position.set(x, 1.9, z);
         w.rotation.y = x < 0 ? Math.PI / 2 : -Math.PI / 2;
         this.scene.add(w);
+        if (z >= -18) {
+          const frame = new THREE.Mesh(windowFrame, windowTrim);
+          const upright = new THREE.Mesh(mullion, windowTrim);
+          const bar = new THREE.Mesh(crossbar, windowTrim);
+          frame.position.z = -0.002;
+          upright.position.z = bar.position.z = 0.002;
+          w.add(frame, upright, bar);
+        }
       }
     }
     // front door
     const door = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 0.12), new THREE.MeshStandardMaterial({ color: 0x3fae5a }));
-    door.position.set(0, 1.3, -43.95);
+    door.position.set(0, 1.3, -73.95);
     this.scene.add(door);
     const knob = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffd34d, metalness: 0.7 }));
-    knob.position.set(0.8, 1.2, -43.85);
+    knob.position.set(0.8, 1.2, -73.85);
     this.scene.add(knob);
     // standing lamp near start
     const lamp = new THREE.Group();
@@ -198,29 +315,38 @@ export class Renderer {
   }
 
   private buildCheckpointAndFinish(): void {
-    const cp = this.sim.level.checkpoints[0];
-    if (cp) {
+    for (const cp of this.sim.level.checkpoints) {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.2), new THREE.MeshStandardMaterial({ color: 0xffffff }));
       pole.position.set(-5.4, 1.1, cp.z);
       const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.55), new THREE.MeshStandardMaterial({ color: 0xff5e5e, side: THREE.DoubleSide }));
       flag.position.set(-4.92, 1.9, cp.z);
-      this.cpFlag.add(pole, flag);
-      this.scene.add(this.cpFlag);
-      this.cpFlagMat = flag.material as THREE.MeshStandardMaterial;
+      this.scene.add(pole, flag);
+      this.cpFlags.push(flag.material as THREE.MeshStandardMaterial);
       const line = new THREE.Mesh(new THREE.PlaneGeometry(12, 0.25), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 }));
       line.rotation.x = -Math.PI / 2;
       line.position.set(0, 0.012, cp.z);
       this.scene.add(line);
     }
     const fin = new THREE.Mesh(
-      new THREE.PlaneGeometry(12, 44 + this.sim.level.finishZ),
+      new THREE.PlaneGeometry(12, 74 + this.sim.level.finishZ),
       new THREE.MeshBasicMaterial({ color: 0x7cff8a, transparent: true, opacity: 0.25 }),
     );
     fin.rotation.x = -Math.PI / 2;
-    fin.position.set(0, 0.015, (this.sim.level.finishZ - 44) / 2);
+    fin.position.set(0, 0.015, (this.sim.level.finishZ - 74) / 2);
     this.scene.add(fin);
   }
-  private cpFlagMat: THREE.MeshStandardMaterial | null = null;
+
+  /** Keep previously used carriers around when the selected team size changes. */
+  private syncPlayers(): void {
+    const sim = this.sim;
+    while (this.players.length < sim.players.length) {
+      const p = sim.players[this.players.length]!;
+      const m = makePlayer(p.id, p.color);
+      this.players.push(m);
+      this.scene.add(m.root);
+    }
+    this.players.forEach((model, i) => (model.root.visible = i < sim.players.length));
+  }
 
   resize(): void {
     const w = window.innerWidth;
@@ -261,12 +387,40 @@ export class Renderer {
     gm.head.getWorldPosition(this.grandmaHeadWorld);
 
     // players
+    this.syncPlayers();
     sim.players.forEach((p, i) => this.updatePlayer(p, this.players[i]!, alpha));
 
-    // truck
-    lerpTrack(sim.truckTrack, alpha, _p, _q);
-    this.truck.position.copy(_p);
-    this.truck.rotation.y = sim.truckVelocityX() > 0 ? 0 : Math.PI;
+    // moving hazards
+    sim.movers.forEach((m, i) => {
+      const r = this.movers[i]!;
+      lerpTrack(m.track, alpha, _p, _q);
+      r.obj.position.copy(_p);
+      r.obj.quaternion.copy(_q);
+      if (m.def.model === 'truck') r.obj.rotation.y = m.v.x > 0 ? 0 : Math.PI;
+      if (m.def.model === 'ball') r.obj.rotation.z = -_p.x / 0.45; // roll
+      if (r.cord && m.def.motion.type === 'pendulum') {
+        const pos = r.cord.geometry.attributes.position as THREE.BufferAttribute;
+        pos.setXYZ(0, ...m.def.motion.pivot);
+        pos.setXYZ(1, _p.x, _p.y + 0.3, _p.z);
+        pos.needsUpdate = true;
+      }
+    });
+    // cookies spin and bob until collected
+    sim.cookies.forEach((c, i) => {
+      const m = this.cookies[i]!;
+      m.visible = !c.taken;
+      m.rotation.y = this.t * 2 + i;
+      m.position.y = 0.6 + Math.sin(this.t * 3 + i) * 0.08;
+    });
+    // flying wig
+    const w = sim.wig;
+    this.grandma.wig.visible = w.on;
+    this.looseWig.visible = !!w.track;
+    if (w.track) {
+      lerpTrack(w.track, alpha, _p, _q);
+      this.looseWig.position.copy(_p);
+      this.looseWig.quaternion.copy(_q);
+    }
 
     // handle markers: show free handles near the human
     const me = sim.human;
@@ -281,7 +435,7 @@ export class Renderer {
       const s = 1 + Math.sin(this.t * 6) * 0.15;
       m.scale.set(s, s, s);
     });
-    if (this.cpFlagMat) this.cpFlagMat.color.setHex(sim.checkpointIndex >= 0 ? 0x4cd964 : 0xff5e5e);
+    this.cpFlags.forEach((f, i) => f.color.setHex(sim.checkpointIndex >= i ? 0x4cd964 : 0xff5e5e));
 
     this.updateCamera(dt);
     // shadow camera follows the action
@@ -300,20 +454,37 @@ export class Renderer {
     while (d < -Math.PI) d += Math.PI * 2;
     cur += d * 0.25;
     m.root.rotation.y = cur;
-    const v = p.body.linvel();
-    const sp = Math.hypot(v.x, v.z);
-    const bob = p.onGround ? Math.abs(Math.sin(this.t * 12)) * Math.min(1, sp / 3) * 0.08 : 0;
-    m.body.position.y = bob;
+    const velocity = p.body.linvel();
+    const stride = Math.min(1, Math.hypot(velocity.x, velocity.z) / T.player.walkSpeed);
+    const cycle = Math.sin(this.t * 12 + p.id * Math.PI / 2);
+    m.body.position.y = p.onGround ? Math.abs(cycle) * stride * 0.028 : 0;
     m.body.rotation.z = p.stun > 0 ? Math.sin(this.t * 30) * 0.4 : 0;
-    if (p.handle) {
-      // arms reach forward to the handle
-      m.armL.rotation.x = -1.2;
-      m.armR.rotation.x = -1.2;
-    } else {
-      const swing = Math.sin(this.t * 10) * Math.min(1, sp / 3) * 0.8;
-      m.armL.rotation.x = swing;
-      m.armR.rotation.x = -swing;
+    m.head.rotation.z = cycle * stride * 0.04;
+    m.legs[0].rotation.x = p.onGround ? cycle * stride * 0.65 : 0.32;
+    m.legs[1].rotation.x = p.onGround ? -cycle * stride * 0.65 : -0.28;
+
+    const grip = p.handle && T.chair.handles.find((h) => h.id === p.handle);
+    if (grip) {
+      this.chair.localToWorld(handlePoint.set(grip.x, 0, grip.z));
+      m.body.worldToLocal(handlePoint);
     }
+    m.arms.forEach(({ shoulder, upper, forearm, hand }, i) => {
+      const side = i === 0 ? -1 : 1;
+      if (grip) {
+        wrist.copy(handlePoint);
+        wrist.x += side * 0.056;
+        wrist.y += 0.022;
+      } else {
+        wrist.set(shoulder.x + side * 0.032, -0.31, -side * cycle * stride * 0.15);
+      }
+      wrist.sub(shoulder).clampLength(0, 0.7).add(shoulder);
+      elbow.lerpVectors(shoulder, wrist, 0.48);
+      elbow.x += side * 0.055;
+      elbow.y -= grip ? 0.096 : 0.01;
+      poseSegment(upper, shoulder, elbow);
+      poseSegment(forearm, elbow, wrist);
+      hand.position.copy(wrist);
+    });
   }
 
   private animateGrandma(dt: number): void {
@@ -367,6 +538,8 @@ export class Renderer {
     m.browR.rotation.z += (-brow - m.browR.rotation.z) * k;
     m.browL.position.y = 0.13 + Math.abs(brow) * 0.03 * Math.sign(brow);
     m.browR.position.y = m.browL.position.y;
+    const blink = t % 4.2;
+    m.eyes.scale.y = mood === 'SLEEPING' ? 0.08 : blink < 0.16 ? 1 - 0.92 * Math.sin((blink / 0.16) * Math.PI) : 1;
     const ms = m.mouth.scale;
     ms.y += (mouthOpen * 0.5 - ms.y) * k;
     m.armL.rotation.z += (-armUp * 0.8 - m.armL.rotation.z) * k;
@@ -375,7 +548,15 @@ export class Renderer {
     m.armR.rotation.x = -armUp * 0.3;
     m.head.position.x = Math.sin(t * 40) * shake;
     m.head.rotation.z = mood === 'SLEEPING' ? 0.35 : Math.sin(t * 1.3) * 0.05;
-    m.zzz.visible = mood === 'SLEEPING';
+    const tantrum = this.sim.tantrumTimer > 0;
+    m.slipper.visible = tantrum;
+    if (tantrum) {
+      m.armR.rotation.z = 2.4;
+      m.armR.rotation.x = Math.sin(t * 22) * 1.4;
+      m.browL.rotation.z = -0.6;
+      m.browR.rotation.z = 0.6;
+    }
+    m.zzz.visible = mood === 'SLEEPING' || this.sim.surprises.current?.kind === 'doze';
     if (m.zzz.visible) m.zzz.position.y = 1.2 + ((t * 0.5) % 0.4);
     // wig pops up on big jumps/falls
     const lift = g.fallen ? 0.25 : Math.max(0, this.sim.chair.linvel().y - 2) * 0.05;
@@ -396,7 +577,7 @@ export class Renderer {
     const desired = target.clone().add(off);
     // keep the camera inside the room
     desired.x = Math.max(-5.6, Math.min(5.6, desired.x));
-    desired.z = Math.max(-43.4, Math.min(3.6, desired.z));
+    desired.z = Math.max(-73.4, Math.min(3.6, desired.z));
     const k = 1 - Math.exp(-dt * 8);
     this.camPos.lerp(desired, k);
     this.camLook.lerp(target, k);

@@ -1,4 +1,5 @@
 import { emptyInput, type PlayerInput } from '../core/types';
+import type { TouchInput } from './TouchInput';
 
 /** Keyboard + mouse. Converts camera-relative WASD into a world-space PlayerInput. */
 export class KeyboardInput {
@@ -43,12 +44,13 @@ export class KeyboardInput {
   }
 
   /** Build this tick's input. `yaw` is the camera yaw (0 = looking towards -Z). */
-  sample(yaw: number, tick: number, gripPressed: boolean): PlayerInput {
+  sample(yaw: number, tick: number, gripPressed: boolean, touch?: TouchInput): PlayerInput {
     const inp = emptyInput();
     inp.sequence = ++this.seq;
     inp.tick = tick;
-    const f = (this.down.has('KeyW') ? 1 : 0) - (this.down.has('KeyS') ? 1 : 0);
-    const r = (this.down.has('KeyD') ? 1 : 0) - (this.down.has('KeyA') ? 1 : 0);
+    const k = (a: string, b: string) => (this.down.has(a) || this.down.has(b) ? 1 : 0);
+    const f = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') + (touch?.moveF ?? 0);
+    const r = k('KeyD', 'KeyD') - k('KeyA', 'KeyA') + (touch?.moveR ?? 0);
     // forward = (-sin yaw, -cos yaw), right = (cos yaw, -sin yaw)
     let x = -Math.sin(yaw) * f + Math.cos(yaw) * r;
     let z = -Math.cos(yaw) * f - Math.sin(yaw) * r;
@@ -59,14 +61,17 @@ export class KeyboardInput {
     }
     inp.moveX = x;
     inp.moveZ = z;
-    inp.jump = this.down.has('Space');
-    inp.sprint = this.down.has('ShiftLeft') || this.down.has('ShiftRight');
-    inp.stabilise = this.down.has('KeyQ');
+    inp.jump = this.down.has('Space') || !!touch?.jump;
+    inp.sprint = this.down.has('ShiftLeft') || this.down.has('ShiftRight') || !!touch?.sprint;
+    inp.stabilise = this.down.has('KeyQ') || !!touch?.stabilise;
     inp.grip = gripPressed;
     return inp;
   }
 
-  clearPressed(): void {
+  reset(): void {
+    this.down.clear();
     this.pressed.clear();
+    this.mouseDX = this.mouseDY = 0;
+    this.dragging = false;
   }
 }

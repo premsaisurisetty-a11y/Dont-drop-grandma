@@ -23,19 +23,27 @@
 - [x] AI teammate (Phase 3)
 - [x] Grandma dialogue and moods, rage meter (Phase 3)
 
-## Phase 3 — Local gameplay (next)
+## Phase 3 — Local gameplay ✅
+- [x] 6+ obstacles: slalom, toy truck, sliding doors, spilled milk, swinging lamp, ramp, rolling balls, hurdle
+- [x] Three rooms, two checkpoints, eight cookies
+- [x] Living-room runner and contextual grab, carry, and steady lessons before the toy truck
+- [x] Audio: synthesised SFX, Grandma's voice babble, music loop, volume sliders and mute
+- [x] Grandma's surprise moves with warnings
+- [x] Wig rescue, cookies
+- [x] Slipper tantrum at rage 100
+- [x] Team size: you + 1–3 bots (changeable from the title screen)
+- [x] Achievements and best times saved locally
 - [ ] Human playtests: collect the funniest and the most frustrating moments, then tune `tuning.ts`
-- [ ] Audio: synthesised voice barks, chair creaks, thuds (Web Audio, no assets needed)
-- [ ] 6–10 test obstacles (moving doors, slippery rug, rolling toys, stairs)
-- [ ] Grandma unexpected movements (sneeze, weight shift) with warnings
-- [ ] Wig rescue, cookies
-- [ ] Rage 100 chaos event (slipper tantrum)
-- [ ] 2–3 AI bots for 4-carrier solo play (the sim already supports `aiTeammates: 3`)
 
-## Phase 4 — Online multiplayer
+## Phase 6 (pulled forward) — Mobile
+- [x] Touch joystick and buttons, camera drag, no page scroll or zoom
+- [x] Compact HUD for short and narrow screens
+- [ ] Test on real phones (Android Chrome, iOS Safari) and measure FPS
+
+## Phase 4 — Online multiplayer (next) — Online multiplayer
 - [ ] Verify Poki Netlib's current API in the official docs before writing `NetlibTransport`
 - [ ] `NetworkTransport` abstraction, host runs `Simulation`, clients send `PlayerInput`
 - [ ] 20 Hz snapshots, client interpolation, latency test harness
 
 ## Later phases (5–9)
-Visual polish (Blender GLBs) · mobile touch controls · production testing · Poki SDK · Roblox port.
+Visual polish (Blender GLBs) · production testing · Poki SDK and ads · Roblox port.

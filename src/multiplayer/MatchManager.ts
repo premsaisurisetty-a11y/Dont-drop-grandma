@@ -1,0 +1,428 @@
+import { emptyInput, type GameEvents, type PlayerInput } from '../core/types';
+import { COLOUR_NAMES, type RosterSlot, type Simulation } from '../sim/Simulation';
+import { NET } from '../config/network';
+import { decode, encode, packButtons, PROTOCOL_VERSION, unpackButtons, type LobbySlot, type NetMessage, type Snapshot } from './NetworkProtocol';
+import type { NetworkTransport, TransportEvent } from './NetworkTransport';
+import { applySnapshots, takeSnapshot } from './Snapshot';
+
+export type Role = 'none' | 'host' | 'client';
+
+export interface MatchCallbacks {
+  onLobby: () => void;
+  onStart: () => void;
+  onToast: (text: string) => void;
+  onError: (text: string) => void;
+}
+
+/** Sim events the host relays to clients so their HUD and audio react identically. */
+const FORWARDED: (keyof GameEvents)[] = [
+  'grab', 'release', 'checkpoint', 'impact', 'emergency', 'caught', 'fall', 'failed', 'won',
+  'restart', 'knockback', 'dialogue', 'wig', 'surprise', 'tantrum', 'slipperHit', 'cookie',
+];
+
+const botName = (slot: number) => `${COLOUR_NAMES[slot]} Bot`;
+const humanName = (slot: number) => `${COLOUR_NAMES[slot]} Player`;
+
+/**
+ * Host-authoritative co-op over any NetworkTransport.
+ * - The lobby leader is the host: it runs the real Simulation and broadcasts snapshots (20 Hz).
+ * - Clients send inputs (30 Hz, unreliable) and grabs (reliable); they render interpolated snapshots.
+ * - A player who leaves mid-game is replaced by a bot. If the host leaves, the new lobby leader
+ *   takes over from the last checkpoint.
+ * The host can cheat (P2P); fine for a co-op game with no competitive stakes.
+ */
+export class MatchManager {
+  role: Role = 'none';
+  slots: LobbySlot[] = [];
+  teamSize = 2;
+  started = false;
+  mySlot = 0;
+  hostId: string | null = null;
+  code: string | null = null;
+  bytesOut = 0;
+  private peerInputs = new Map<number, { seq: number; input: PlayerInput }>();
+  private grabs = new Set<number>();
+  private snaps: Snapshot[] = [];
+  private renderTime = -1;
+  private tickCounter = 0;
+  private inputSeq = 0;
+  private offTransport: (() => void) | null = null;
+  private offEvents: (() => void)[] = [];
+
+  constructor(
+    readonly sim: Simulation,
+    readonly transport: NetworkTransport,
+    private cb: MatchCallbacks,
+  ) {}
+
+  get me(): string {
+    return this.transport.id;
+  }
+  get humans(): number {
+    return this.slots.filter((s) => s.kind === 'human').length;
+  }
+  get allReady(): boolean {
+    return this.slots.filter((s) => s.kind === 'human').every((s) => s.ready);
+  }
+  isHost(): boolean {
+    return this.role === 'host';
+  }
+
+  // ───────────── entering a room ─────────────
+
+  private async prepare(): Promise<void> {
+    await this.transport.connect();
+    this.offTransport?.();
+    this.offTransport = this.transport.on((e) => this.onTransport(e));
+  }
+
+  async hostRoom(): Promise<string> {
+    await this.prepare();
+    this.code = await this.transport.createRoom();
+    this.becomeHost(true);
+    return this.code;
+  }
+
+  async joinRoom(code: string): Promise<void> {
+    await this.prepare();
+    await this.transport.joinRoom(code);
+    this.code = this.transport.room ?? code.trim();
+    this.afterJoin();
+  }
+
+  async quickPlay(): Promise<string> {
+    await this.prepare();
+    this.code = await this.transport.quickPlay();
+    if (this.transport.leader === this.me || !this.transport.leader) this.becomeHost(true);
+    else this.afterJoin();
+    return this.code;
+  }
+
+  private afterJoin(): void {
+    this.role = 'client';
+    this.hostId = this.transport.leader;
+    if (this.hostId === this.me) {
+      this.becomeHost(true);
+      return;
+    }
+    this.sayHello();
+  }
+
+  private sayHello(): void {
+    if (this.hostId) this.send({ t: 'HELLO', v: PROTOCOL_VERSION, name: 'Player' }, this.hostId);
+  }
+
+  async leave(): Promise<void> {
+    this.offEvents.forEach((f) => f());
+    this.offEvents = [];
+    await this.transport.leaveRoom();
+    this.offTransport?.();
+    this.offTransport = null;
+    this.role = 'none';
+    this.started = false;
+    this.slots = [];
+    this.sim.remote = false;
+    this.sim.localIndex = 0;
+  }
+
+  private send(m: NetMessage, to?: string, reliable = true): void {
+    const data = encode(m);
+    this.bytesOut += data.length;
+    if (reliable) this.transport.sendReliable(data, to);
+    else this.transport.sendUnreliable(data, to);
+  }
+
+  // ───────────── host ─────────────
+
+  private becomeHost(fresh: boolean): void {
+    this.role = 'host';
+    this.hostId = this.me;
+    if (fresh) {
+      this.slots = [{ kind: 'human', peer: this.me, name: humanName(0), ready: true }];
+      this.mySlot = 0;
+    }
+    this.offEvents.forEach((f) => f());
+    this.offEvents = FORWARDED.map((name) =>
+      this.sim.events.on(name, (p) => this.send({ t: 'EVT', name, p })),
+    );
+    this.cb.onLobby();
+  }
+
+  private broadcastLobby(): void {
+    this.send({ t: 'LOBBY', slots: this.slots, teamSize: this.teamSize, started: this.started });
+    this.cb.onLobby();
+  }
+
+  /** Host: how many carriers in total (bots fill the gap). */
+  setTeamSize(n: number): void {
+    if (!this.isHost()) return;
+    this.teamSize = Math.max(2, Math.min(4, n));
+    this.broadcastLobby();
+  }
+
+  private rosterOf(slots: LobbySlot[]): RosterSlot[] {
+    return slots.map((s, i) => ({ ai: s.kind === 'ai', name: s.kind === 'ai' ? botName(i) : s.name }));
+  }
+
+  /** Host: everyone's ready — go. */
+  startGame(): void {
+    if (!this.isHost() || !this.allReady) return;
+    const humans = this.slots.filter((s) => s.kind === 'human');
+    const total = Math.max(humans.length, this.teamSize);
+    this.slots = humans.map((s, i) => ({ ...s, name: humanName(i) }));
+    for (let i = this.slots.length; i < total; i++) this.slots.push({ kind: 'ai', peer: null, name: botName(i), ready: true });
+    this.slots.forEach((s, i) => s.peer && s.peer !== this.me && this.send({ t: 'WELCOME', v: PROTOCOL_VERSION, slot: i }, s.peer));
+    this.mySlot = this.slots.findIndex((s) => s.peer === this.me);
+    this.started = true;
+    this.send({ t: 'START', slots: this.slots });
+    this.enterGameAsHost(true);
+    this.broadcastLobby();
+  }
+
+  private enterGameAsHost(freshRun: boolean): void {
+    const sim = this.sim;
+    sim.remote = false;
+    sim.localIndex = this.mySlot;
+    sim.setRoster(this.rosterOf(this.slots), { place: true, carried: true });
+    if (freshRun) sim.restartLevel('start');
+    else sim.restartFromCheckpoint();
+    this.cb.onStart();
+  }
+
+  /** Host: inputs for this tick, one per slot (bots are generated by the sim). */
+  buildInputs(local: PlayerInput): PlayerInput[] {
+    const out: PlayerInput[] = [];
+    this.slots.forEach((s, i) => {
+      if (i === this.mySlot) out[i] = local;
+      else if (s.kind === 'human') {
+        const inp = { ...(this.peerInputs.get(i)?.input ?? emptyInput()) };
+        inp.grip = this.grabs.has(i);
+        out[i] = inp;
+      } else out[i] = emptyInput();
+    });
+    this.grabs.clear();
+    return out;
+  }
+
+  /** Host: call after each sim.step(). */
+  afterStep(): void {
+    if (!this.isHost() || !this.started || this.humans < 2) return;
+    if (++this.tickCounter % NET.snapshotEveryTicks === 0) this.send({ t: 'SNAP', s: takeSnapshot(this.sim) }, undefined, false);
+  }
+
+  /** Host: a client asked for a retry/restart (from its failure/victory screen). */
+  request(req: 'retry' | 'restart'): void {
+    if (this.isHost()) {
+      if (req === 'retry') this.sim.restartFromCheckpoint();
+      else this.sim.restartLevel();
+    } else if (this.hostId) this.send({ t: 'REQ', req }, this.hostId);
+  }
+
+  // ───────────── client ─────────────
+
+  setReady(ready: boolean): void {
+    const s = this.slots[this.mySlot];
+    if (s) s.ready = ready;
+    if (this.hostId && !this.isHost()) this.send({ t: 'READY', ready }, this.hostId);
+    this.cb.onLobby();
+  }
+
+  /** Client: call every sim tick with the local input. */
+  sendInput(inp: PlayerInput): void {
+    if (this.role !== 'client' || !this.started || !this.hostId) return;
+    if (inp.grip) this.send({ t: 'ACT', act: 'grab' }, this.hostId);
+    if (++this.tickCounter % NET.inputEveryTicks === 0)
+      this.send({ t: 'INPUT', seq: ++this.inputSeq, mx: Math.round(inp.moveX * 100) / 100, mz: Math.round(inp.moveZ * 100) / 100, b: packButtons(inp) }, this.hostId, false);
+  }
+
+  /** Client: advance the interpolation clock and mirror the host. Returns render alpha. */
+  updateClient(dt: number): number {
+    const n = this.snaps.length;
+    if (this.role !== 'client' || n === 0) return 1;
+    const latest = this.snaps[n - 1]!;
+    const target = latest.rt - NET.interpDelay;
+    this.renderTime = this.renderTime < 0 || Math.abs(this.renderTime + dt - target) > 0.25 ? target : this.renderTime + dt + (target - this.renderTime - dt) * 0.08;
+    let a = this.snaps[0]!;
+    let b = latest;
+    for (let i = 0; i < n - 1; i++) {
+      if (this.snaps[i]!.rt <= this.renderTime && this.snaps[i + 1]!.rt >= this.renderTime) {
+        a = this.snaps[i]!;
+        b = this.snaps[i + 1]!;
+        break;
+      }
+    }
+    if (this.renderTime >= latest.rt) a = b = latest;
+    applySnapshots(this.sim, a, b);
+    const span = b.rt - a.rt;
+    return span > 0 ? Math.max(0, Math.min(1, (this.renderTime - a.rt) / span)) : 1;
+  }
+
+  // ───────────── transport events ─────────────
+
+  private onTransport(e: TransportEvent): void {
+    switch (e.type) {
+      case 'message': {
+        const m = decode(e.data);
+        if (m) this.onMessage(e.peer, m);
+        break;
+      }
+      case 'peerLeave':
+        if (this.isHost()) this.onPeerLeft(e.peer);
+        else if (e.peer === this.hostId) this.cb.onToast('Host disconnected…');
+        break;
+      case 'leader':
+        this.onLeader(e.peer);
+        break;
+      case 'error':
+        this.cb.onError(e.message);
+        break;
+      case 'peerJoin':
+        // Netlib can return the leader before its data channels can carry the first HELLO.
+        if (this.role === 'client' && e.peer === this.transport.leader) {
+          this.hostId = e.peer;
+          this.sayHello();
+        }
+        break;
+    }
+  }
+
+  private onLeader(leader: string): void {
+    if (this.role === 'none') return;
+    if (leader === this.me && this.role === 'client') {
+      // host migration: I'm in charge now
+      const oldHost = this.hostId;
+      this.slots = this.slots
+        .map((s, i) => (s.peer === oldHost ? (this.started ? { kind: 'ai' as const, peer: null, name: botName(i), ready: true } : null) : s))
+        .filter((s): s is LobbySlot => !!s);
+      this.mySlot = Math.max(0, this.slots.findIndex((s) => s.peer === this.me));
+      this.becomeHost(false);
+      if (this.started) this.enterGameAsHost(false);
+      this.broadcastLobby();
+      this.cb.onToast("The host left — you're the host now!");
+    } else if (this.role === 'client' && leader !== this.hostId) {
+      this.hostId = leader;
+      this.snaps = [];
+      this.renderTime = -1;
+      this.cb.onToast('The host left — a new host is taking over');
+    }
+  }
+
+  private onPeerLeft(peer: string): void {
+    const i = this.slots.findIndex((s) => s.peer === peer);
+    if (i < 0) return;
+    if (this.started) {
+      this.slots[i] = { kind: 'ai', peer: null, name: botName(i), ready: true };
+      this.sim.setRoster(this.rosterOf(this.slots));
+      this.peerInputs.delete(i);
+      this.send({ t: 'TOAST', text: `${humanName(i)} left — ${botName(i)} takes over` });
+      this.cb.onToast(`${humanName(i)} left — ${botName(i)} takes over`);
+    } else {
+      this.slots.splice(i, 1);
+      this.reassignSlots();
+    }
+    this.broadcastLobby();
+  }
+
+  private reassignSlots(): void {
+    this.slots.forEach((s, i) => {
+      s.name = s.kind === 'ai' ? botName(i) : humanName(i);
+      if (s.peer && s.peer !== this.me) this.send({ t: 'WELCOME', v: PROTOCOL_VERSION, slot: i }, s.peer);
+    });
+    this.mySlot = this.slots.findIndex((s) => s.peer === this.me);
+  }
+
+  private onMessage(peer: string, m: NetMessage): void {
+    if (this.isHost()) this.onHostMessage(peer, m);
+    else this.onClientMessage(peer, m);
+  }
+
+  private onHostMessage(peer: string, m: NetMessage): void {
+    const slot = this.slots.findIndex((s) => s.peer === peer);
+    switch (m.t) {
+      case 'HELLO': {
+        if (m.v !== PROTOCOL_VERSION) return this.send({ t: 'REJECT', reason: 'Different game version — refresh the page' }, peer);
+        if (slot >= 0) return this.send({ t: 'WELCOME', v: PROTOCOL_VERSION, slot }, peer);
+        let i = -1;
+        if (this.started) i = this.slots.findIndex((s) => s.kind === 'ai'); // drop-in: take a bot's place
+        else if (this.slots.length < NET.maxPlayers) i = this.slots.length;
+        if (i < 0) return this.send({ t: 'REJECT', reason: 'This room is full' }, peer);
+        this.slots[i] = { kind: 'human', peer, name: humanName(i), ready: this.started };
+        this.send({ t: 'WELCOME', v: PROTOCOL_VERSION, slot: i }, peer);
+        if (this.started) {
+          this.sim.setRoster(this.rosterOf(this.slots));
+          this.send({ t: 'START', slots: this.slots }, peer);
+          this.send({ t: 'TOAST', text: `${humanName(i)} joined!` });
+          this.cb.onToast(`${humanName(i)} joined!`);
+        }
+        this.broadcastLobby();
+        break;
+      }
+      case 'READY':
+        if (slot >= 0) {
+          this.slots[slot]!.ready = m.ready;
+          this.broadcastLobby();
+        }
+        break;
+      case 'INPUT': {
+        if (slot < 0) return;
+        const prev = this.peerInputs.get(slot);
+        if (prev && m.seq <= prev.seq) return; // stale (unreliable channel can reorder)
+        this.peerInputs.set(slot, { seq: m.seq, input: { ...emptyInput(), sequence: m.seq, moveX: m.mx, moveZ: m.mz, ...unpackButtons(m.b) } });
+        break;
+      }
+      case 'ACT':
+        if (slot >= 0) this.grabs.add(slot);
+        break;
+      case 'REQ':
+        if (slot >= 0) this.request(m.req);
+        break;
+    }
+  }
+
+  private onClientMessage(peer: string, m: NetMessage): void {
+    if (peer !== this.hostId && m.t !== 'LOBBY') return;
+    switch (m.t) {
+      case 'WELCOME':
+        this.mySlot = m.slot;
+        this.sim.localIndex = m.slot;
+        this.cb.onLobby();
+        break;
+      case 'REJECT':
+        this.cb.onError(m.reason);
+        break;
+      case 'LOBBY':
+        if (peer !== this.hostId) return;
+        this.slots = m.slots;
+        this.teamSize = m.teamSize;
+        if (this.started) this.sim.setRoster(this.rosterOf(this.slots));
+        this.cb.onLobby();
+        break;
+      case 'START':
+        this.slots = m.slots;
+        this.started = true;
+        this.snaps = [];
+        this.renderTime = -1;
+        this.sim.remote = true;
+        this.sim.localIndex = this.mySlot;
+        this.sim.setRoster(this.rosterOf(this.slots), { place: true, carried: true });
+        this.sim.phase = 'playing';
+        this.cb.onStart();
+        break;
+      case 'SNAP':
+        if (this.snaps.length && m.s.rt <= this.snaps[this.snaps.length - 1]!.rt) return;
+        this.snaps.push(m.s);
+        while (this.snaps.length > 30) this.snaps.shift();
+        break;
+      case 'EVT':
+        if (m.name === 'dialogue') {
+          const d = m.p as GameEvents['dialogue'];
+          this.sim.grandma.line = d.text;
+        }
+        (this.sim.events.emit as (k: string, p: unknown) => void)(m.name, m.p);
+        break;
+      case 'TOAST':
+        this.cb.onToast(m.text);
+        break;
+    }
+  }
+}

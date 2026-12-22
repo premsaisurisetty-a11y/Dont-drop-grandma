@@ -1,10 +1,14 @@
-# Performance (measured 2026-12-20)
+# Performance (re-measured 2026-12-20, after Phase 3)
 
 | Metric | Value | Notes |
 |---|---|---|
 | Production JS bundle | 4.9 MB raw / **1.8 MB gzip** | Mostly Rapier WASM, inlined as base64 by the `-compat` package |
-| CSS | 6 KB | |
-| Headless sim speed | ~23 s of game time in < 1 s of CPU | Node, autopilot test |
+| CSS | 12 KB | |
+| Audio assets | 0 KB | Everything synthesised |
+| Netlib (previously measured) | 23 KB | Bundled with the game to keep multiplayer available in open tabs during deployments |
+| Network: snapshot | ~350 bytes JSON, 20 Hz → **~7 KB/s per client** | Measured in `tests/integration/multiplayer.test.ts` |
+| Network: input | ~60 bytes, 30 Hz → ~2 KB/s per client | |
+| Headless sim speed | ~32 s of game time in ~1 s of CPU | Node, autopilot test, full house |
 | Browser FPS | 15 fps | **Not representative.** Headless Chrome, software WebGL, 2 CPU cores, no GPU |
 | Real desktop / mobile FPS | **not yet measured** | Needs a real device; see below |
 

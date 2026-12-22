@@ -56,6 +56,12 @@ export interface RunStats {
   checkpoints: number;
   teamwork: number;
   stars: number;
+  cookies: number;
+  cookiesTotal: number;
+  maxRage: number;
+  catches: number;
+  wigRescues: number;
+  teamSize: number;
 }
 
 export type GameEvents = {
@@ -71,4 +77,10 @@ export type GameEvents = {
   restart: Record<string, never>;
   knockback: { playerId: number };
   dialogue: { text: string; key: string };
+  team: { size: number };
+  wig: { state: 'off' | 'back' | 'rescued' | 'lost' };
+  surprise: { kind: string };
+  tantrum: Record<string, never>;
+  slipperHit: { playerId: number };
+  cookie: { count: number; total: number };
 };

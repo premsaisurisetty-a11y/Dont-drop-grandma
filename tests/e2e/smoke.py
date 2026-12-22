@@ -16,8 +16,9 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, '.js': 'text/javascript', '.wasm': 'application/wasm'}
 
 handler = functools.partial(Quiet, directory=os.path.abspath(ROOT))
-socketserver.TCPServer.allow_reuse_address = True
-httpd = socketserver.TCPServer(('127.0.0.1', PORT), handler)
+socketserver.ThreadingTCPServer.allow_reuse_address = True
+socketserver.ThreadingTCPServer.daemon_threads = True
+httpd = socketserver.ThreadingTCPServer(('127.0.0.1', PORT), handler)
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
 errors = []
@@ -45,16 +46,24 @@ with sync_playwright() as p:
     page.wait_for_timeout(800)
     shot(page, '01_title')
     page.click('#btn-play')
-    page.wait_for_timeout(600)
+    page.locator('#prompt.visible[data-lesson="grab"]').wait_for()
     shot(page, '02_start')
     page.keyboard.press('KeyE')
-    page.wait_for_timeout(1500)
+    page.wait_for_function('window.__ddg.sim.carriers().length === 2 && window.__ddg.sim.chair.translation().y > 0.85')
+    page.locator('#prompt.visible[data-lesson="carry"]').wait_for()
     s = state(page); print('after grab:', s)
     if s['carriers'] != 2 or s['y'] < 0.8: ok = False; print('FAIL: grab/lift')
     z0 = s['z']
-    page.keyboard.down('KeyW'); page.wait_for_timeout(1800); shot(page, '03_carrying'); page.wait_for_timeout(700); page.keyboard.up('KeyW')
+    page.keyboard.down('KeyW')
+    page.locator('#prompt.visible[data-lesson="steady"]').wait_for()
+    page.keyboard.up('KeyW')
+    shot(page, '03_carrying')
     s = state(page); print('after W:', s)
     if z0 - s['z'] < 2: ok = False; print('FAIL: carry forward')
+    page.keyboard.down('KeyQ')
+    page.get_by_text('Follow the rug around the sofa', exact=True).wait_for()
+    page.keyboard.up('KeyQ')
+    print('living room keyboard lessons passed')
     # solo jump → tilt
     page.keyboard.press('Space'); page.wait_for_timeout(250); shot(page, '04_solo_jump')
     page.wait_for_timeout(1200)
@@ -67,7 +76,7 @@ with sync_playwright() as p:
     page.goto(f'http://127.0.0.1:{PORT}/index.html?autopilot')
     page.wait_for_function('window.__ddg !== undefined', timeout=30000)
     page.click('#btn-play')
-    t0 = time.time(); shots = {6: '05_slalom', 14: '06_truck', 22: '07_hurdle'}
+    t0 = time.time(); shots = {7: '05_slalom', 15.5: '06_truck', 19.5: '07_doors', 21.5: '08_milk', 24.5: '09_lamp', 28.5: '10_balls', 30.6: '11_hurdle'}
     won = False
     while time.time() - t0 < 150:
         page.wait_for_timeout(500)
@@ -81,29 +90,71 @@ with sync_playwright() as p:
             won = True; break
     print('autopilot final:', s, 'wall', round(time.time() - t0, 1), 's')
     page.wait_for_timeout(1500)
-    shot(page, '08_victory')
+    shot(page, '12_victory')
     if not won: ok = False; print('FAIL: autopilot did not win')
 
     # ── 3. forced drop → failure screen ──
     page.goto(f'http://127.0.0.1:{PORT}/index.html')
     page.wait_for_function('window.__ddg !== undefined', timeout=30000)
     page.click('#btn-play')
-    page.keyboard.press('KeyE'); page.wait_for_timeout(1500)
-    page.evaluate("() => { const s = window.__ddg.sim; s.chair.applyTorqueImpulse({x:0,y:0,z:260}, true); }")
-    page.wait_for_timeout(700); shot(page, '09_falling')
-    page.wait_for_timeout(2200)
+    page.keyboard.press('KeyE')
+    page.wait_for_function('window.__ddg.sim.carriers().length === 2 && window.__ddg.sim.chair.translation().y > 0.85', timeout=20000)
+    page.evaluate("() => { const s = window.__ddg.sim; s.chair.applyTorqueImpulse({x:0,y:0,z:700}, true); }")
+    page.wait_for_timeout(700); shot(page, '13_falling')
+    page.locator('#screen-fail.visible').wait_for()
     s = state(page); print('forced drop:', s)
     vis = page.evaluate("() => document.getElementById('screen-fail').classList.contains('visible')")
-    shot(page, '10_fail')
+    shot(page, '14_fail')
     if not (s['phase'] == 'failed' and vis): ok = False; print('FAIL: failure flow')
     page.keyboard.press('KeyR'); page.wait_for_timeout(500)
     s = state(page); print('retry:', s)
     if s['phase'] != 'playing' or s['carriers'] != 2: ok = False; print('FAIL: retry from checkpoint')
 
+    # ── 4. team size from the title screen ──
+    page.goto(f'http://127.0.0.1:{PORT}/index.html')
+    page.wait_for_function('window.__ddg !== undefined', timeout=30000)
+    page.click('#team-chips .chip[data-ai="3"]')
+    page.click('#btn-play'); page.keyboard.press('KeyE')
+    page.wait_for_function('window.__ddg.sim.carriers().length === 4')
+    s = state(page); print('squad:', s)
+    shot(page, '15_squad')
+    if s['carriers'] != 4: ok = False; print('FAIL: squad of four')
+    page.click('#team-chips .chip[data-ai="1"]') if False else None
+
     fps = page.evaluate("""() => new Promise(r => { let n = 0; const t0 = performance.now();
         const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else r(n / ((performance.now() - t0) / 1000)); };
         requestAnimationFrame(f); })""")
     print(f'fps (software GL, no GPU): {fps:.1f}')
+    # ── 5. phone: touch controls ──
+    ctx = browser.new_context(viewport={'width': 844, 'height': 390}, is_mobile=True, has_touch=True, device_scale_factor=2)
+    ph = ctx.new_page()
+    ph.on('pageerror', lambda e: errors.append(str(e)))
+    ph.on('console', lambda m: m.type == 'error' and errors.append(m.text))
+    ph.goto(f'http://127.0.0.1:{PORT}/index.html')
+    ph.wait_for_function('window.__ddg !== undefined', timeout=30000)
+    ph.evaluate("() => window.__ddg.sim.setAiCount(1)")
+    ph.tap('#btn-play')
+    ph.get_by_text('Tap GRAB at a glowing handle', exact=True).wait_for()
+    ph.tap('#t-grab')
+    ph.wait_for_function('window.__ddg.sim.carriers().length === 2')
+    ph.locator('#prompt.visible[data-lesson="carry"]').wait_for()
+    s = state(ph); print('touch grab:', s)
+    vis = ph.evaluate("() => document.getElementById('touch').classList.contains('visible')")
+    shot(ph, '16_phone')
+    if not vis or s['carriers'] != 2: ok = False; print('FAIL: touch controls')
+    cdp = ctx.new_cdp_session(ph)
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': 100, 'y': 270}]})
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': 100, 'y': 205}]})
+    ph.get_by_text('Hold STEADY to keep the chair level', exact=True).wait_for()
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+    steady = ph.locator('#t-steady').bounding_box()
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [
+        {'x': steady['x'] + steady['width'] / 2, 'y': steady['y'] + steady['height'] / 2},
+    ]})
+    ph.get_by_text('Follow the rug around the sofa', exact=True).wait_for()
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+    print('living room touch lessons passed')
+    ctx.close()
     browser.close()
 
 httpd.shutdown()

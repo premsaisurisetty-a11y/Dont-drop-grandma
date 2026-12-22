@@ -8,12 +8,15 @@ export const TUNING = {
   maxStepsPerFrame: 5,
   gravity: -20, // exaggerated for snappy cartoon jumps
 
+  onboarding: { steadyHold: 0.3 },
+
   player: {
     radius: 0.32,
     halfHeight: 0.45, // capsule centre sits at radius + halfHeight = 0.77 m
     walkSpeed: 3.2,
     sprintSpeed: 5.0,
     accel: 10,
+    slipperyAccel: 1.3, // spilled milk: hard to start, hard to stop
     airAccel: 3,
     jumpVelocity: 6.8,
     jumpCooldown: 0.35,
@@ -97,7 +100,15 @@ export const TUNING = {
     stabiliseChance: 0.6,
   },
 
-  truck: { amplitude: 4.2, omega: 0.9, knockSpeed: 5.5, knockUp: 3.5, stun: 0.55, gripLoss: 0.45 },
+  knock: { speed: 5.5, up: 3.5, stun: 0.55, gripLoss: 0.45 },
+
+  wig: { impactSpeed: 2.4, lifetime: 18, launch: 3.5, pickup: 0.9, rescueRage: -15, lostRage: 10 },
+
+  tantrum: { duration: 3.2, swingEvery: 0.45, impulse: 9, gripHit: 0.22, rageAfter: 60 },
+
+  cookies: { chairRadius: 1.3, playerRadius: 0.8, rage: -8 },
+
+  stars: { threeStarTime: 110 },
 } as const;
 
 export type HandleId = (typeof TUNING.chair.handles)[number]['id'];
