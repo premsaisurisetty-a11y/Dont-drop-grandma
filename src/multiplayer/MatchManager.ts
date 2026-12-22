@@ -71,9 +71,16 @@ export class MatchManager {
   // ───────────── entering a room ─────────────
 
   private async prepare(): Promise<void> {
-    await this.transport.connect();
     this.offTransport?.();
     this.offTransport = this.transport.on((e) => this.onTransport(e));
+    try {
+      await this.transport.connect();
+    } catch (e) {
+      this.offTransport?.();
+      this.offTransport = null;
+      this.transport.disconnect();
+      throw e;
+    }
   }
 
   async hostRoom(): Promise<string> {

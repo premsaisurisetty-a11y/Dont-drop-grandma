@@ -12,6 +12,7 @@ import type { PlayerInput } from './core/types';
 import { MatchManager } from './multiplayer/MatchManager';
 import { LocalTransport } from './multiplayer/LocalTransport';
 import { NetlibTransport } from './multiplayer/NetlibTransport';
+import { PeerJsTransport } from './multiplayer/PeerJsTransport';
 import type { NetworkTransport } from './multiplayer/NetworkTransport';
 import { LobbyScreen } from './ui/LobbyScreen';
 import { NETLIB_GAME_ID } from './config/network';
@@ -100,9 +101,21 @@ async function boot() {
   const netBadge = document.getElementById('net-badge')!;
 
   // ── online play ──
-  const transportKind = !pokiBuild && params.get('net') === 'local' ? 'local' : 'netlib';
+  const netParam = params.get('net');
+  const transportKind =
+    !pokiBuild && netParam === 'local' ? 'local'
+    : pokiBuild || netParam === 'netlib' ? 'netlib'
+    : 'peerjs';
   const makeTransport = (): NetworkTransport =>
-    transportKind === 'local' ? new LocalTransport(Number(params.get('lag') ?? 0), Number(params.get('loss') ?? 0)) : new NetlibTransport(NETLIB_GAME_ID);
+    transportKind === 'local'
+      ? new LocalTransport(Number(params.get('lag') ?? 0), Number(params.get('loss') ?? 0))
+      : transportKind === 'netlib'
+        ? new NetlibTransport(NETLIB_GAME_ID)
+        : new PeerJsTransport();
+  if (transportKind === 'peerjs') {
+    const quickBtn = document.getElementById('btn-quick');
+    if (quickBtn) quickBtn.style.display = 'none';
+  }
   const inviteUrl = async (code: string) => {
     if (poki) {
       try {
@@ -115,6 +128,7 @@ async function boot() {
     u.search = '';
     u.searchParams.set('room', code);
     if (transportKind === 'local') u.searchParams.set('net', 'local');
+    else if (!pokiBuild && transportKind === 'netlib') u.searchParams.set('net', 'netlib');
     return u.toString();
   };
   const newMatch = () => {
@@ -144,7 +158,14 @@ async function boot() {
     if (match) await match.leave().catch(() => {});
     match = newMatch();
     lobby.setBusy(true);
-    lobby.status('online-status', transportKind === 'local' ? 'Connecting (local test network)…' : 'Connecting to Poki matchmaking…');
+    lobby.status(
+      'online-status',
+      transportKind === 'local'
+        ? 'Connecting (local test network)…'
+        : transportKind === 'netlib'
+          ? 'Connecting to Poki matchmaking…'
+          : 'Connecting to multiplayer server…',
+    );
     try {
       if (how === 'create') await match.hostRoom();
       else if (how === 'quick') await match.quickPlay();

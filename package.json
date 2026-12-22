@@ -1,7 +1,7 @@
 {
   "name": "dont-drop-grandma",
   "version": "0.1.0",
-  "description": "DON'T DROP GRANDMA! \u2014 cooperative physics comedy (solo + online co-op)",
+  "description": "DON'T DROP GRANDMA! — cooperative physics comedy (solo + online co-op)",
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",
@@ -16,6 +16,7 @@
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
     "@poki/netlib": "^0.0.21",
+    "peerjs": "^1.5.5",
     "three": "^0.187.0"
   },
   "devDependencies": {

@@ -39,7 +39,11 @@ export class NetlibTransport implements NetworkTransport {
     net.on('failed', () => emit({ type: 'error', message: 'Connection to a player failed' }));
     net.on('signalingerror', (e) => emit({ type: 'error', message: `Matchmaking error: ${e.message}` }));
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Could not reach the matchmaking server')), 12000);
+      const timer = setTimeout(() => {
+        net.close('timeout');
+        if (this.net === net) this.net = null;
+        reject(new Error('Could not reach the matchmaking server'));
+      }, 12000);
       net.once('ready', () => {
         clearTimeout(timer);
         resolve();
@@ -48,12 +52,16 @@ export class NetlibTransport implements NetworkTransport {
   }
 
   async createRoom(): Promise<string> {
-    return this.net!.create({ public: true, maxPlayers: 4, codeFormat: 'short' });
+    const code = await this.net!.create({ public: true, maxPlayers: 4, codeFormat: 'short' });
+    if (!code) throw new Error('Could not create a room on the matchmaking server');
+    return code;
   }
 
   async joinRoom(code: string): Promise<void> {
-    const info = await this.net!.join(code.trim());
-    if (!info) throw new Error(`Room ${code} not found`);
+    const clean = code.trim();
+    if (!clean) throw new Error('Enter a room code');
+    const info = await this.net!.join(clean);
+    if (!info) throw new Error(`Room ${clean} not found`);
   }
 
   async quickPlay(): Promise<string> {

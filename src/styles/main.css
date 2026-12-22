@@ -178,7 +178,7 @@ body.touch #btn-mute { display: none; }
 .play-row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .btn.alt { background: #7fd1ff; }
 .join-row { display: flex; gap: 8px; }
-.join-row input { pointer-events: auto; width: 150px; font: 900 20px system-ui; letter-spacing: 3px; text-align: center; padding: 8px; border: 3px solid #2b1840; border-radius: 12px; }
+.join-row input { pointer-events: auto; width: 150px; font: 900 20px system-ui; letter-spacing: 3px; text-align: center; text-transform: uppercase; padding: 8px; border: 3px solid #2b1840; border-radius: 12px; }
 .net-status { min-height: 18px; font-weight: 800; font-size: 13px; color: #8a4fc9; }
 .net-status.error { color: #e03131; }
 .room-code { font-size: 48px; font-weight: 900; letter-spacing: 8px; color: #2b1840; user-select: text; }
