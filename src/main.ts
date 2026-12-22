@@ -13,6 +13,7 @@ import { MatchManager } from './multiplayer/MatchManager';
 import { LocalTransport } from './multiplayer/LocalTransport';
 import { NetlibTransport } from './multiplayer/NetlibTransport';
 import { PeerJsTransport } from './multiplayer/PeerJsTransport';
+import { WebSocketTransport } from './multiplayer/WebSocketTransport';
 import type { NetworkTransport } from './multiplayer/NetworkTransport';
 import { LobbyScreen } from './ui/LobbyScreen';
 import { NETLIB_GAME_ID } from './config/network';
@@ -102,16 +103,20 @@ async function boot() {
 
   // ── online play ──
   const netParam = params.get('net');
+  const relayUrl = (import.meta.env.VITE_RELAY_URL as string | undefined)?.trim();
   const transportKind =
     !pokiBuild && netParam === 'local' ? 'local'
     : pokiBuild || netParam === 'netlib' ? 'netlib'
+    : relayUrl ? 'ws'
     : 'peerjs';
   const makeTransport = (): NetworkTransport =>
     transportKind === 'local'
       ? new LocalTransport(Number(params.get('lag') ?? 0), Number(params.get('loss') ?? 0))
       : transportKind === 'netlib'
         ? new NetlibTransport(NETLIB_GAME_ID)
-        : new PeerJsTransport();
+        : transportKind === 'ws'
+          ? new WebSocketTransport(relayUrl!)
+          : new PeerJsTransport();
   if (transportKind === 'peerjs') {
     const quickBtn = document.getElementById('btn-quick');
     if (quickBtn) quickBtn.style.display = 'none';
