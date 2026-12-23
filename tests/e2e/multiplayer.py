@@ -26,6 +26,16 @@ def check(cond, msg):
     if not cond:
         ok = False
         print('FAIL:', msg)
+def until(page, js, timeout_s, every_ms=200, action=None):
+    """Poll game state instead of sleeping fixed times (software-GL windows run below real time).
+    `action` (optional) is retried each poll, e.g. pressing a key again after a regrab lockout."""
+    import time
+    t0 = time.time()
+    while time.time() - t0 < timeout_s:
+        if page.evaluate(js): return True
+        if action: action()
+        page.wait_for_timeout(every_ms)
+    return False
 def shot(page, name):
     if SHOTS:
         os.makedirs(SHOTS, exist_ok=True)
@@ -68,26 +78,28 @@ with sync_playwright() as p:
     check(sb['slot'] == 1, 'client slot')
     check(sa['players'][1][0] == 'human' and sa['players'][1][1] is not None, 'client carrying on host')
 
-    # both walk forward for 2.5 s
+    # both walk forward until the chair has gone 1.5 m (or 25 s pass)
     A.keyboard.down('KeyW'); B.keyboard.down('KeyW')
-    A.wait_for_timeout(2500)
+    moved = until(A, "() => window.__ddg.sim.chair.translation().z < -1.5", 25)
     shot(A, 'mp03_host_view'); shot(B, 'mp04_client_view')
     A.keyboard.up('KeyW'); B.keyboard.up('KeyW')
-    A.wait_for_timeout(600)
+    # let the client catch up with the last snapshots before comparing
+    until(B, "() => Math.abs(window.__ddg.sim.chair.translation().z - (%s)) < 0.5" % A.evaluate("() => window.__ddg.sim.chair.translation().z"), 5)
     sa, sb = A.evaluate(STATE), B.evaluate(STATE)
     print('walked   A:', sa); print('walked   B:', sb)
-    check(sa['z'] < -1.2, 'chair moved forward on host')  # two software-GL windows run the sim below real time
+    check(moved, 'chair moved forward on host')
     check(abs(sa['z'] - sb['z']) < 1.0, 'client mirrors host chair')
     check(not sa['fallen'], 'grandma safe')
 
     # client releases its handle over the network (bring its window to the front, like a real player)
     B.bring_to_front(); B.wait_for_timeout(300)
-    B.keyboard.press('KeyE'); B.wait_for_timeout(1200)
-    sa = A.evaluate(STATE)
-    print('B let go A:', sa['players'])
-    check(sa['players'][1][1] is None, 'client release reached host')
-    B.keyboard.press('KeyE'); B.wait_for_timeout(1200)
-    check(A.evaluate(STATE)['players'][1][1] is not None, 'client re-grab reached host')
+    B.keyboard.press('KeyE')
+    released = until(A, "() => window.__ddg.sim.players[1].handle === null", 10)
+    print('B let go A:', A.evaluate(STATE)['players'])
+    check(released, 'client release reached host')
+    # the sim has a short regrab lockout (in sim time), so keep pressing E until the host sees the grab
+    regrabbed = until(A, "() => window.__ddg.sim.players[1].handle !== null", 15, every_ms=700, action=lambda: B.keyboard.press('KeyE'))
+    check(regrabbed, 'client re-grab reached host')
 
     # host leaves -> client takes over
     A.close()
@@ -97,7 +109,9 @@ with sync_playwright() as p:
     print('migrated B:', sb)
     check(sb['role'] == 'host' and sb['players'][0][0] == 'ai', 'client became host, old host slot is a bot')
     z0 = sb['z']
-    B.keyboard.down('KeyW'); B.wait_for_timeout(2000); B.keyboard.up('KeyW')
+    B.keyboard.down('KeyW')
+    until(B, "() => window.__ddg.sim.chair.translation().z < %f" % (z0 - 1.5), 20)
+    B.keyboard.up('KeyW')
     sb = B.evaluate(STATE)
     shot(B, 'mp05_after_migration')
     print('after    B:', sb)

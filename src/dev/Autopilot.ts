@@ -1,9 +1,10 @@
 import { emptyInput, type PlayerInput } from '../core/types';
-import { crossingGap, moverPose } from '../maps/Movers';
+import { crossingGap, laneGap, moverPose } from '../maps/Movers';
 import { NEIGHBORHOOD_ROADS, type Road } from '../maps/Neighborhood';
 import { TUNING as T } from '../config/tuning';
 import type { Simulation } from '../sim/Simulation';
 import type { PathPoint, WaitRule } from '../maps/Endless';
+import type { MoverDef } from '../maps/GrandmaHouse';
 
 /** Turn an endless-mode wait rule into a check against the live hazard clock. */
 function waitCheck(rule: WaitRule): (sim: Simulation) => boolean {
@@ -27,6 +28,11 @@ function waitCheck(rule: WaitRule): (sim: Simulation) => boolean {
       return (sim) => {
         const road = sim.level.roads.find((r) => r.name === rule.road);
         return !road || crossingGap(road, sim.moverTime, sim.trafficScale) >= T.traffic.crossingSeconds;
+      };
+    case 'lane':
+      return (sim) => {
+        const vehicles = rule.vehicles.map((n) => sim.mover(n)?.def).filter((d): d is MoverDef => !!d);
+        return laneGap(vehicles, rule.zLo, rule.zHi, sim.moverTime, sim.trafficScale) >= rule.need;
       };
   }
 }

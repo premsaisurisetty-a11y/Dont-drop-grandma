@@ -1,8 +1,20 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Simulation, SimPlayer, Tracked } from '../sim/Simulation';
 import type { StaticBox } from '../maps/GrandmaHouse';
 import { TUNING as T } from '../config/tuning';
-import { makeBall, makeCar, makeChair, makeCookie, makeDoor, makeGrandma, makeLamp, makeLooseWig, makePlayer, makeTruck, type GrandmaModel, type PlayerModel } from './Models';
+import type { AssetInstance, AssetManager } from './AssetManager';
+import { GrandmaAnimator, type GrandmaVisualState } from './GrandmaAnimator';
+import { gripLook } from './ChairFeedback';
+import { PlayerAnimator, type CarrierVisualState, type GripTarget } from './PlayerAnimator';
+import { makeTeamMarker } from './TeamMarker';
+import { PaintCache, VehicleAnimator, isVehicle, laneRampPose, laneYaw, makeContactShadow, vehiclePaint, type VehicleModel } from './VehicleVisuals';
+import { buildTrench, chunkTrenches, cutOpenings } from './Underpass';
+import { createAssetManager } from './assets';
+import { SceneryKit, batchStats, buildBatch } from './Scenery';
+import { Atmosphere } from './Atmosphere';
+import { chunkScenery, storyScenery, storySection, type Placement } from '../maps/Scenery';
+import { makeBall, makeBike, makeLorry, makeCar, makeChair, makeDoor, makeGrandma, makeLamp, makeLooseWig, makePlayer, makeTruck, type GrandmaModel, type PlayerModel } from './Models';
 import { NEIGHBORHOOD, ROAD_HALF_WIDTH, CROSSWALK_HALF_WIDTH } from '../maps/Neighborhood';
 import { crossingGap } from '../maps/Movers';
 import type { CheckpointDef, MoverDef } from '../maps/GrandmaHouse';
@@ -15,6 +27,11 @@ import type { Cookie, MoverRuntime } from '../sim/Simulation';
 function disposeTree(root: THREE.Object3D): void {
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
+    // environment kit batches: free the instance buffers only (geometry/materials are the kit's, shared)
+    if (mesh.userData.sharedResources) {
+      if ((mesh as THREE.InstancedMesh).isInstancedMesh) (mesh as THREE.InstancedMesh).dispose();
+      return;
+    }
     if (mesh.geometry) mesh.geometry.dispose();
     const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
     for (const m of Array.isArray(mat) ? mat : mat ? [mat] : []) {
@@ -26,11 +43,26 @@ function disposeTree(root: THREE.Object3D): void {
 }
 
 const _p = new THREE.Vector3();
+/** Grandma's head centre relative to her seat pivot (docs/ASSET_MANIFEST.md). */
+const GRANDMA_HEAD_CENTRE = new THREE.Vector3(0, 0.873, -0.013);
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const up = new THREE.Vector3(0, 1, 0);
 const segmentDirection = new THREE.Vector3();
 const handlePoint = new THREE.Vector3();
+
+interface MoverVisual {
+  obj: THREE.Object3D;
+  cord: THREE.Line | null;
+  /** traffic only */
+  vehicle?: VehicleModel;
+  model?: THREE.Object3D | null;
+  inst?: AssetInstance | null;
+  anim?: VehicleAnimator | null;
+  paint?: number;
+}
+const carrierScratch: CarrierVisualState = { speed: 0, vy: 0, onGround: true, carrying: false, stunned: false, brace: false };
+const gripScratch: GripTarget = { point: new THREE.Vector3(), pole: new THREE.Vector3(), up: new THREE.Vector3() };
 const wrist = new THREE.Vector3();
 const elbow = new THREE.Vector3();
 
@@ -39,6 +71,17 @@ function poseSegment(part: THREE.Mesh, from: THREE.Vector3, to: THREE.Vector3): 
   part.position.addVectors(from, to).multiplyScalar(0.5);
   part.scale.y = Math.max(0.001, segmentDirection.length());
   part.quaternion.setFromUnitVectors(up, segmentDirection.normalize());
+}
+
+/** z extent of a list of placements, padded by the largest footprint they could have. */
+function zRangeOf(list: Placement[]): [number, number] {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const p of list) {
+    lo = Math.min(lo, p.z);
+    hi = Math.max(hi, p.z);
+  }
+  return [lo - 6, hi + 6];
 }
 
 function lerpTrack(t: Tracked, alpha: number, outP: THREE.Vector3, outQ: THREE.Quaternion): void {
@@ -64,16 +107,46 @@ export class Renderer {
   private chair = makeChair();
   private grandma: GrandmaModel = makeGrandma();
   private players: PlayerModel[] = [];
-  private movers = new Map<MoverRuntime, { obj: THREE.Object3D; cord: THREE.Line | null }>();
-  private cookies = new Map<Cookie, THREE.Group>();
+  private movers = new Map<MoverRuntime, MoverVisual>();
+  /** one paint material per (vehicle model, colour), shared by every vehicle of that colour */
+  private paintCache = new PaintCache();
+  private cookies = new Map<Cookie, AssetInstance>();
   /** Everything that belongs to the current course (rebuilt when the course changes). */
   private levelRoot = new THREE.Group();
   private builtVersion = -1;
   private chunkGroups = new Map<number, THREE.Group>();
+  /** Environment kits (Blender, instanced). Drawn once every kit has loaded; procedural scenery before that. */
+  readonly kit: SceneryKit;
+  /** whether the current course was built with the kits */
+  private kitScenery = false;
+  /** scenery batches / Endless chunks hidden when wholly beyond the fog (cheap distance culling) */
+  private cullables: THREE.Object3D[] = [];
   private looseWig = makeLooseWig();
+  /** The Blender Grandma (grandma.glb) once loaded; until then the procedural one above is drawn. */
+  private glbGrandma: {
+    inst: AssetInstance;
+    animator: GrandmaAnimator;
+    head: THREE.Object3D;
+    wig: THREE.Object3D;
+    wigRoot: THREE.Object3D | null;
+    wigRest: THREE.Vector3;
+    bald: THREE.Object3D | null;
+    slipper: THREE.Object3D | null;
+  } | null = null;
   private cpFlags = new Map<CheckpointDef, THREE.MeshStandardMaterial>();
   private crossingLights = new Map<Road, THREE.MeshBasicMaterial>();
   private handleMarkers: THREE.Mesh[] = [];
+  /**
+   * Blender carriers (carrier_<slot>.glb + the shared carrier_anims.glb), by player index. Each is
+   * parented inside the procedural player's root (same pivot = capsule centre), whose own meshes
+   * are hidden; the procedural carrier comes back if the GLB is ever released.
+   */
+  private glbPlayers: ({ inst: AssetInstance; animator: PlayerAnimator; slot: number } | null)[] = [];
+  /** Floor marker under each carrier: team colour + a shape per slot (▲ ● ■ ◆), so colour isn't the only cue. */
+  private teamMarkers: THREE.Object3D[] = [];
+  private frameDt = 1 / 60;
+  /** The Blender chair (chair.glb), parented inside `this.chair` once loaded; grips by handle id. */
+  private glbChair: { inst: AssetInstance; grips: Map<string, THREE.MeshStandardMaterial> } | null = null;
   readonly grandmaHeadWorld = new THREE.Vector3();
   private pixelRatioCap: number;
   private t = 0;
@@ -81,7 +154,10 @@ export class Renderer {
   constructor(
     canvas: HTMLCanvasElement,
     private sim: Simulation,
+    /** Blender models (GLB) with procedural fallbacks; see src/rendering/assets.ts. */
+    readonly assets: AssetManager = createAssetManager(),
   ) {
+    this.kit = new SceneryKit(assets);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.pixelRatioCap = Math.min(window.devicePixelRatio, 1.75);
     this.renderer.setPixelRatio(this.pixelRatioCap);
@@ -108,6 +184,7 @@ export class Renderer {
     sun.shadow.bias = -0.0008;
     this.scene.add(sun, sun.target);
     this.sun = sun;
+    this.atmosphere = new Atmosphere(this.scene, hemi, sun);
 
     this.scene.add(this.levelRoot);
     this.buildCourse();
@@ -128,10 +205,19 @@ export class Renderer {
       this.handleMarkers.push(m);
       this.scene.add(m);
     }
+    // a handle ripped out of someone's hands makes them stumble (forwarded to clients too)
+    sim.events.on('release', ({ playerId, reason }) => {
+      const i = sim.players.findIndex((p) => p.id === playerId);
+      this.glbPlayers[i]?.animator.onRelease(reason);
+    });
     window.addEventListener('resize', () => this.resize());
     this.resize();
   }
   private sun: THREE.DirectionalLight;
+  /** sky dome + indoor/outdoor light mood */
+  readonly atmosphere: Atmosphere;
+  /** Environment counters for the perf script / debug overlay. */
+  readonly scenery = { stats: () => ({ kit: this.kitScenery, ...batchStats(this.levelRoot) }) };
 
   private buildBox(b: StaticBox): THREE.Object3D {
     const [hx, hy, hz] = b.half;
@@ -147,15 +233,11 @@ export class Renderer {
     box.castShadow = !['floor', 'wall', 'rug', 'puddle', 'grass', 'paving', 'fence'].includes(b.kind);
     g.add(box);
     if (b.kind === 'floor') {
-      // floorboards
-      const lines = new THREE.Group();
-      const lm = new THREE.MeshBasicMaterial({ color: 0xcfa775 });
-      for (let x = -6; x <= 6; x += 0.8) {
-        const l = new THREE.Mesh(new THREE.PlaneGeometry(0.03, hz * 2), lm);
-        l.rotation.x = -Math.PI / 2;
-        l.position.set(x, hy + 0.002, 0);
-        lines.add(l);
-      }
+      // floorboards: all the lines in one geometry (one draw call)
+      const parts: THREE.BufferGeometry[] = [];
+      for (let x = -6; x <= 6; x += 0.8) parts.push(new THREE.PlaneGeometry(0.03, hz * 2).rotateX(-Math.PI / 2).translate(x, hy + 0.002, 0));
+      const lines = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshBasicMaterial({ color: 0xcfa775 }));
+      for (const p of parts) p.dispose();
       g.add(lines);
     }
     if (b.kind === 'wall') {
@@ -304,6 +386,7 @@ export class Renderer {
   }
 
   private buildDecor(): void {
+    if (this.kitScenery) return this.buildDoor(); // windows, lamp, furniture come from the house kit
     // windows (emissive panes) along the walls for colour
     const pane = new THREE.MeshBasicMaterial({ color: 0xbfe6ff });
     const windowTrim = new THREE.MeshBasicMaterial({ color: 0xffecd7 });
@@ -326,14 +409,7 @@ export class Renderer {
         }
       }
     }
-    // front door
-    const door = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 0.12), new THREE.MeshStandardMaterial({ color: 0x3fae5a }));
-    door.position.set(2.62, 1.3, -75.05);
-    door.rotation.y = Math.PI / 2;
-    this.levelRoot.add(door);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffd34d, metalness: 0.7 }));
-    knob.position.set(2.53, 1.2, -75.83);
-    this.levelRoot.add(knob);
+    this.buildDoor();
     // standing lamp near start
     const lamp = new THREE.Group();
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.8), new THREE.MeshStandardMaterial({ color: 0x555555 }));
@@ -343,6 +419,17 @@ export class Renderer {
     lamp.add(pole, shade);
     lamp.position.set(-5, 0, 2.5);
     this.levelRoot.add(lamp);
+  }
+
+  private buildDoor(): void {
+    // front door
+    const door = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 0.12), new THREE.MeshStandardMaterial({ color: 0x3fae5a }));
+    door.position.set(2.62, 1.3, -75.05);
+    door.rotation.y = Math.PI / 2;
+    this.levelRoot.add(door);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffd34d, metalness: 0.7 }));
+    knob.position.set(2.53, 1.2, -75.83);
+    this.levelRoot.add(knob);
   }
 
   private buildNeighborhood(parent: THREE.Object3D = this.levelRoot, roads: Road[] = this.sim.level.roads, scenery = true): void {
@@ -359,6 +446,17 @@ export class Renderer {
     };
     for (const road of roads) {
       surface(48, ROAD_HALF_WIDTH * 2, 0, road.z, 0.021, asphalt);
+      if (this.kitScenery) {
+        // markings, poles, kerbs, lights come from the street kit; the bulbs stay live (sim-driven colour)
+        const bulb = new THREE.MeshBasicMaterial({ color: 0xf25651 });
+        this.crossingLights.set(road, bulb);
+        for (const z of [road.z - 4.3, road.z + 4.3]) {
+          const light = new THREE.Mesh(new THREE.SphereGeometry(0.126, 10, 8), bulb);
+          light.position.set(2.47, 1.66, z + 0.13);
+          parent.add(light);
+        }
+        continue;
+      }
       for (const side of [-1, 1]) {
         surface(48, 0.115, 0, road.z + side * (ROAD_HALF_WIDTH - 0.17), 0.025, white);
         for (let x = 4.4; x < 23; x += 3) surface(1.5, 0.09, x * side, road.z, 0.025, yellow);
@@ -376,7 +474,7 @@ export class Renderer {
         parent.add(pole, head, light);
       }
     }
-    if (!scenery) return;
+    if (!scenery || this.kitScenery) return;
     const bark = new THREE.MeshStandardMaterial({ color: 0x87684b });
     const leaves = new THREE.MeshStandardMaterial({ color: 0x4e9466 });
     const trunkGeometry = new THREE.CylinderGeometry(0.13, 0.22, 1.8, 7);
@@ -438,10 +536,67 @@ export class Renderer {
     this.levelRoot.add(fin);
   }
 
-  private makeMover(d: MoverDef): { obj: THREE.Object3D; cord: THREE.Line | null } {
+  /**
+   * Traffic: a wrapper group (what the simulation pose moves) holding the vehicle model and a soft
+   * contact shadow. The model is an instance of the cached Blender GLB (never re-downloaded when a
+   * chunk streams in), or the procedural vehicle until the GLB is ready / if it fails.
+   */
+  private makeVehicle(d: MoverDef, model: VehicleModel): MoverVisual {
+    const wrapper = new THREE.Group();
+    wrapper.name = `vehicle ${d.name}`;
+    const v: MoverVisual = { obj: wrapper, cord: null, vehicle: model, model: null, inst: null, anim: null, paint: vehiclePaint(d.color) };
+    this.fitVehicleModel(v, d);
+    wrapper.add(makeContactShadow(model));
+    this.scene.add(wrapper);
+    return v;
+  }
+
+  /** Put the best available model into a vehicle wrapper (Blender GLB if loaded, else procedural). */
+  private fitVehicleModel(v: MoverVisual, d: MoverDef): void {
+    const model = v.vehicle!;
+    const paint = v.paint ?? vehiclePaint(d.color);
+    if (this.assets.isReady(model)) {
+      const inst = this.assets.instance(model);
+      if (!inst.fallback) {
+        inst.object.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) {
+            o.castShadow = true;
+            o.receiveShadow = false;
+          }
+        });
+        let seed = 0;
+        for (let i = 0; i < d.name.length; i++) seed = (seed * 31 + d.name.charCodeAt(i)) % 1000;
+        v.anim = new VehicleAnimator(inst.object, model, paint, this.paintCache, seed / 100);
+        v.inst = inst;
+        v.model = inst.object;
+        v.obj.add(inst.object);
+        return;
+      }
+      this.assets.release(inst);
+    }
+    const proc = model === 'car' ? makeCar(paint) : model === 'lorry' ? makeLorry(paint) : makeBike(paint);
+    v.model = proc;
+    v.obj.add(proc);
+  }
+
+  /** Free a vehicle: the shared shadow stays alive, GLB clones go back to the asset manager. */
+  private freeVehicleModel(v: MoverVisual): void {
+    if (v.inst) {
+      v.anim?.dispose();
+      this.assets.release(v.inst);
+    } else if (v.model) {
+      v.obj.remove(v.model);
+      disposeTree(v.model);
+    }
+    v.inst = null;
+    v.anim = null;
+    v.model = null;
+  }
+
+  private makeMover(d: MoverDef): MoverVisual {
+    if (isVehicle(d.model)) return this.makeVehicle(d, d.model);
     let obj: THREE.Object3D;
     if (d.model === 'truck' && 'box' in d.shape) obj = makeTruck(d.shape.box);
-    else if (d.model === 'car') obj = makeCar(d.color);
     else if (d.model === 'door' && 'box' in d.shape) obj = makeDoor(d.shape.box, d.color);
     else if (d.model === 'lamp' && 'ball' in d.shape) obj = makeLamp(d.shape.ball, d.color);
     else obj = makeBall('ball' in d.shape ? d.shape.ball : 0.4, d.color);
@@ -461,20 +616,39 @@ export class Renderer {
       disposeTree(child);
     }
     this.chunkGroups.clear();
+    this.cullables = [];
     this.cpFlags.clear();
     this.crossingLights.clear();
     const sim = this.sim;
+    this.kitScenery = this.kit.ready;
     if (sim.course === 'story') {
-      for (const b of sim.level.boxes) if (b.kind !== 'boundary') this.levelRoot.add(this.buildBox(b));
+      const plan = this.kitScenery ? storyScenery(sim.level) : null;
+      for (const b of sim.level.boxes) if (b.kind !== 'boundary' && !plan?.replaces.has(b.name)) this.levelRoot.add(this.buildBox(b));
       this.buildLivingRoomRunner();
       this.buildDecor();
       this.buildNeighborhood();
       this.buildCheckpointAndFinish();
-      this.scene.background = new THREE.Color(0xfde3c8);
-      (this.scene.fog as THREE.Fog).color.set(0xfde3c8);
-    } else {
-      this.scene.background = new THREE.Color(0xbfe3f2);
-      (this.scene.fog as THREE.Fog).color.set(0xbfe3f2);
+      if (plan) {
+        // light, much-repeated props (fences, kerbs, markings, frames, signs: <= 80 triangles) go in one
+        // shared batch: one draw call each for the whole route. Everything else is batched per section
+        // along the route, so sections behind the camera or beyond the fog are culled.
+        const light = plan.placements.filter((p) => this.kit.trianglesOf(p.prop) <= 80);
+        if (light.length) this.levelRoot.add(buildBatch(this.kit, light, 'story scenery shared'));
+        const sections = new Map<number, Placement[]>();
+        for (const p of plan.placements) {
+          if (this.kit.trianglesOf(p.prop) <= 80) continue;
+          const k = storySection(p.z);
+          const list = sections.get(k);
+          if (list) list.push(p);
+          else sections.set(k, [p]);
+        }
+        for (const [k, list] of sections) {
+          const batch = buildBatch(this.kit, list, `story scenery ${k}`);
+          batch.userData.zRange = zRangeOf(list);
+          this.levelRoot.add(batch);
+          this.cullables.push(batch);
+        }
+      }
     }
     this.builtVersion = sim.levelVersion;
   }
@@ -482,7 +656,7 @@ export class Renderer {
   /** Rebuild after a course switch; add/remove endless chunk meshes as the sim streams them. */
   private syncCourse(): void {
     const sim = this.sim;
-    if (this.builtVersion !== sim.levelVersion) this.buildCourse();
+    if (this.builtVersion !== sim.levelVersion || (!this.kitScenery && this.kit.ready)) this.buildCourse();
     if (sim.course !== 'endless') return;
     for (const [idx, chunk] of sim.chunks) if (!this.chunkGroups.has(idx)) this.buildChunk(chunk);
     for (const [idx, group] of this.chunkGroups)
@@ -490,6 +664,7 @@ export class Renderer {
         this.levelRoot.remove(group);
         disposeTree(group);
         this.chunkGroups.delete(idx);
+        this.cullables = this.cullables.filter((o) => o !== group);
         for (const [cp] of this.cpFlags) if (cp.z <= group.userData.z0 && cp.z > group.userData.z1) this.cpFlags.delete(cp);
       }
   }
@@ -497,14 +672,23 @@ export class Renderer {
   private buildChunk(c: ChunkDef): void {
     const g = new THREE.Group();
     g.userData = { z0: c.z0, z1: c.z1 };
-    for (const b of c.boxes) if (b.kind !== 'boundary') g.add(this.buildBox(b));
+    const plan = this.kitScenery ? chunkScenery(this.sim.seed, c) : null;
+    // Main Road underpasses: open the ground under each portal and draw the tunnel ramp the traffic dives along
+    const trenches = c.mainRoads.length ? chunkTrenches(c) : [];
+    const holes = trenches.map((t) => t.trench);
+    for (const b of c.boxes) {
+      if (b.kind === 'boundary' || plan?.replaces.has(b.name)) continue;
+      for (const piece of holes.length ? cutOpenings(b, holes) : [b]) g.add(this.buildBox(piece));
+    }
+    for (const t of trenches) g.add(buildTrench(t.trench, t.lane));
     if (c.roads.length) this.buildNeighborhood(g, c.roads, false);
+    if (plan) g.add(buildBatch(this.kit, plan.placements, `chunk ${c.index} scenery`));
     // scenery outside the fences
     const bark = new THREE.MeshStandardMaterial({ color: 0x87684b });
     const leaves = new THREE.MeshStandardMaterial({ color: c.theme.name === 'Seaside Walk' ? 0x5aa37f : 0x4e9466 });
     const metal = new THREE.MeshStandardMaterial({ color: 0x323947 });
     const glow = new THREE.MeshBasicMaterial({ color: 0xfff2b0 });
-    for (const d of c.decor) {
+    for (const d of plan ? [] : c.decor) {
       const o = new THREE.Group();
       o.position.set(d.x, 0, d.z);
       o.scale.setScalar(d.scale);
@@ -560,8 +744,10 @@ export class Renderer {
       g.add(pole, flag, line, board, post);
       this.cpFlags.set(cp, flag.material as THREE.MeshStandardMaterial);
     }
+    g.userData.zRange = [c.z1 - 12, c.z0 + 12]; // + room for scenery/roads that reach over the chunk edges
     this.levelRoot.add(g);
     this.chunkGroups.set(c.index, g);
+    this.cullables.push(g);
   }
 
   /** Keep previously used carriers around when the selected team size changes. */
@@ -571,9 +757,16 @@ export class Renderer {
       const p = sim.players[this.players.length]!;
       const m = makePlayer(p.id, p.color);
       this.players.push(m);
+      this.glbPlayers.push(null);
       this.scene.add(m.root);
+      const marker = makeTeamMarker(p.id, p.color);
+      this.teamMarkers.push(marker);
+      this.scene.add(marker);
     }
-    this.players.forEach((model, i) => (model.root.visible = i < sim.players.length));
+    this.players.forEach((model, i) => {
+      model.root.visible = i < sim.players.length;
+      this.teamMarkers[i]!.visible = model.root.visible;
+    });
   }
 
   resize(): void {
@@ -586,6 +779,8 @@ export class Renderer {
 
   render(alpha: number, dt: number): void {
     this.t += dt;
+    this.frameDt = dt;
+    this.assets.update(dt);
     const sim = this.sim;
 
     // chair
@@ -595,28 +790,31 @@ export class Renderer {
     const chairP = _p.clone();
     const chairQ = _q.clone();
 
-    // grandma
+    this.ensureGlbChair();
+    // grandma (the model's root follows the sim; animations only move bones under it)
     const g = sim.grandma;
-    const gm = this.grandma;
+    this.ensureGlbGrandma();
+    const groot = this.glbGrandma ? this.glbGrandma.inst.object : this.grandma.root;
     if (g.fallen && g.track) {
       lerpTrack(g.track, alpha, _p, _q);
-      gm.root.position.copy(_p);
-      gm.root.quaternion.copy(_q);
-      gm.root.position.y -= 0.35;
+      groot.position.copy(_p);
+      groot.quaternion.copy(_q);
+      groot.position.y -= 0.35;
     } else {
       const pose = sim.grandmaSeatPose({ p: chairP, q: chairQ });
-      gm.root.position.set(pose.p.x, pose.p.y, pose.p.z);
-      gm.root.quaternion.set(pose.q.x, pose.q.y, pose.q.z, pose.q.w);
+      groot.position.set(pose.p.x, pose.p.y, pose.p.z);
+      groot.quaternion.set(pose.q.x, pose.q.y, pose.q.z, pose.q.w);
       // lean away from the slide like she's hanging on
-      gm.root.rotateZ(-g.slipX * g.slip * 0.5);
-      gm.root.rotateX(g.slipZ * g.slip * 0.5);
+      groot.rotateZ(-g.slipX * g.slip * 0.5);
+      groot.rotateX(g.slipZ * g.slip * 0.5);
     }
-    this.animateGrandma(dt);
-    gm.head.getWorldPosition(this.grandmaHeadWorld);
+    if (this.glbGrandma) this.animateGlbGrandma(dt);
+    else this.animateGrandma(dt);
+    (this.glbGrandma ? this.glbGrandma.head : this.grandma.head).getWorldPosition(this.grandmaHeadWorld);
 
     // players
     this.syncPlayers();
-    sim.players.forEach((p, i) => this.updatePlayer(p, this.players[i]!, alpha));
+    sim.players.forEach((p, i) => this.updatePlayer(p, this.players[i]!, alpha, i));
 
     // course + endless chunks
     this.syncCourse();
@@ -633,8 +831,30 @@ export class Renderer {
       lerpTrack(m.track, alpha, _p, _q);
       r.obj.position.copy(_p);
       r.obj.quaternion.copy(_q);
+      if (r.vehicle) {
+        // the GLB arrived after this vehicle was made: swap the procedural one out
+        if (!r.inst && this.assets.isReady(r.vehicle)) {
+          this.freeVehicleModel(r);
+          this.fitVehicleModel(r, m.def);
+        }
+        r.anim?.update(this.frameDt, Math.hypot(m.v.x, m.v.z));
+      }
       if (m.def.model === 'truck') r.obj.rotation.y = m.v.x > 0 ? 0 : Math.PI;
       if (m.def.model === 'ball') r.obj.rotation.z = -_p.x / 0.45; // roll
+      if (m.def.motion.type === 'lane') {
+        // models face +X. Near the lane ends they drive down the underpass ramp into the tunnel (visual pose
+        // on the ramp, nose pitched with it); parked vehicles (y = -6) stay hidden underground as before.
+        const lane = m.def.motion;
+        let pitch = 0;
+        if (_p.y > -5 && 'box' in m.def.shape) {
+          const pose = laneRampPose(lane, _p.z, m.def.shape.box[2]);
+          r.obj.position.y = pose.y;
+          pitch = pose.pitch;
+        }
+        r.obj.rotation.set(0, laneYaw(lane.zStart, lane.zEnd), pitch);
+        const shadow = r.obj.getObjectByName('contact_shadow');
+        if (shadow) shadow.visible = r.obj.position.y > lane.y - 0.05;
+      }
       if (r.cord && m.def.motion.type === 'pendulum') {
         const pos = r.cord.geometry.attributes.position as THREE.BufferAttribute;
         pos.setXYZ(0, ...m.def.motion.pivot);
@@ -645,7 +865,8 @@ export class Renderer {
     for (const [m, r] of this.movers)
       if (!liveMovers.has(m)) {
         this.scene.remove(r.obj);
-        disposeTree(r.obj);
+        if (r.vehicle) this.freeVehicleModel(r); // the contact shadow is shared: never disposed here
+        else disposeTree(r.obj);
         if (r.cord) {
           this.scene.remove(r.cord);
           disposeTree(r.cord);
@@ -658,24 +879,31 @@ export class Renderer {
       liveCookies.add(c);
       let m = this.cookies.get(c);
       if (!m) {
-        m = makeCookie();
-        m.position.set(c.x, 0.55, c.z);
-        this.scene.add(m);
+        m = this.assets.instance('cookie');
+        m.mixer?.setTime(i * 0.73); // don't let every cookie bob in sync
+        m.object.position.set(c.x, 0.6, c.z);
+        this.scene.add(m.object);
         this.cookies.set(c, m);
       }
-      m.visible = !c.taken;
-      m.rotation.y = this.t * 2 + i;
-      m.position.y = 0.6 + Math.sin(this.t * 3 + i) * 0.08;
+      m.object.visible = !c.taken;
+      if (!m.mixer) {
+        // procedural fallback: spin and bob in code (the GLB has an "Idle" clip for this)
+        m.object.rotation.y = this.t * 2 + i;
+        m.object.position.y = 0.6 + Math.sin(this.t * 3 + i) * 0.08;
+      }
     });
     for (const [c, m] of this.cookies)
       if (!liveCookies.has(c)) {
-        this.scene.remove(m);
-        disposeTree(m);
+        this.assets.release(m);
         this.cookies.delete(c);
       }
     // flying wig
     const w = sim.wig;
     this.grandma.wig.visible = w.on;
+    if (this.glbGrandma) {
+      this.glbGrandma.wig.visible = w.on;
+      if (this.glbGrandma.bald) this.glbGrandma.bald.visible = !w.on; // fringe + curl only show without the wig
+    }
     this.looseWig.visible = !!w.track;
     if (w.track) {
       lerpTrack(w.track, alpha, _p, _q);
@@ -683,7 +911,7 @@ export class Renderer {
       this.looseWig.quaternion.copy(_q);
     }
 
-    // handle markers: show free handles near the human
+    // handle markers: show free handles near the human (+ grip colours on the Blender chair)
     const me = sim.human;
     const mp = me.body.translation();
     T.chair.handles.forEach((h, i) => {
@@ -692,6 +920,22 @@ export class Renderer {
       const free = sim.isHandleFree(h.id);
       const near = Math.hypot(w.x - mp.x, w.z - mp.z) < T.player.grabRange + 0.5;
       m.visible = free && !me.handle && near && (sim.phase === 'playing' || sim.phase === 'ready');
+      const gripMat = this.glbChair?.grips.get(h.id);
+      if (gripMat) {
+        const holder = sim.players.find((p) => p.handle === h.id) ?? null;
+        const look = gripLook({
+          holderColor: holder ? holder.color : null,
+          grip: holder ? holder.grip : 1,
+          grabbable: m.visible,
+          emergency: sim.grandma.emergency,
+          t: this.t,
+          lowGrip: T.feedback.lowGrip,
+        });
+        gripMat.color.setHex(look.color);
+        gripMat.emissive.setHex(look.emissive);
+        gripMat.emissiveIntensity = look.emissiveIntensity;
+        gripMat.userData.state = look.state;
+      }
       m.position.set(w.x, w.y + 0.02, w.z);
       const s = 1 + Math.sin(this.t * 6) * 0.15;
       m.scale.set(s, s, s);
@@ -705,13 +949,27 @@ export class Renderer {
     }
 
     this.updateCamera(dt);
+    // warm inside Grandma's house, bright afternoon outside (story); always outdoors in Endless
+    this.atmosphere.set(sim.course === 'story' ? Math.min(1, Math.max(0, (chairP.z + 78) / 6)) : 0);
+    this.atmosphere.follow(this.camera);
+    this.cullByDistance();
     // shadow camera follows the action
     this.sun.position.set(chairP.x + 6, 14, chairP.z + 6);
     this.sun.target.position.set(chairP.x, 0, chairP.z);
     this.renderer.render(this.scene, this.camera);
   }
 
-  private updatePlayer(p: SimPlayer, m: PlayerModel, alpha: number): void {
+  /** Hide scenery sections / chunks that lie wholly beyond the fog (they would be fog-coloured anyway). */
+  private cullByDistance(): void {
+    const reach = (this.scene.fog as THREE.Fog).far + 6;
+    const cz = this.camera.position.z;
+    for (const o of this.cullables) {
+      const [z0, z1] = o.userData.zRange as [number, number];
+      o.visible = z1 > cz - reach && z0 < cz + reach;
+    }
+  }
+
+  private updatePlayer(p: SimPlayer, m: PlayerModel, alpha: number, index: number): void {
     lerpTrack(p.track, alpha, _p, _q);
     m.root.position.copy(_p);
     // smooth facing
@@ -721,6 +979,17 @@ export class Renderer {
     while (d < -Math.PI) d += Math.PI * 2;
     cur += d * 0.25;
     m.root.rotation.y = cur;
+    const marker = this.teamMarkers[index];
+    if (marker) {
+      marker.position.set(_p.x, _p.y - (T.player.radius + T.player.halfHeight) + 0.025, _p.z);
+      marker.rotation.y = cur;
+    }
+    this.ensureGlbPlayer(p, m, index);
+    const glb = this.glbPlayers[index];
+    if (glb) {
+      this.animateGlbPlayer(p, glb.animator);
+      return;
+    }
     const velocity = p.body.linvel();
     const stride = Math.min(1, Math.hypot(velocity.x, velocity.z) / T.player.walkSpeed);
     const cycle = Math.sin(this.t * 12 + p.id * Math.PI / 2);
@@ -752,6 +1021,168 @@ export class Renderer {
       poseSegment(forearm, elbow, wrist);
       hand.position.copy(wrist);
     });
+  }
+
+  /** Swap in this slot's Blender carrier once its GLB and the shared clips have loaded. */
+  private ensureGlbPlayer(p: SimPlayer, m: PlayerModel, index: number): void {
+    const cur = this.glbPlayers[index];
+    if (cur && cur.slot === p.id) return;
+    const id = `carrier_${p.id}`;
+    if (!this.assets.isUsable(id)) return;
+    if (cur) this.releaseGlbPlayer(index, m);
+    const inst = this.assets.instance(id);
+    const animator = new PlayerAnimator(inst, p.color, { walk: T.player.walkSpeed, sprint: T.player.sprintSpeed });
+    if (inst.fallback || !animator.complete || !inst.object.getObjectByName('hand_L')) {
+      animator.dispose();
+      this.assets.release(inst); // not the model we expect: keep the procedural carrier
+      return;
+    }
+    inst.object.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.receiveShadow = true;
+    });
+    m.body.visible = false;
+    m.root.add(inst.object);
+    this.glbPlayers[index] = { inst, animator, slot: p.id };
+  }
+
+  private releaseGlbPlayer(index: number, m: PlayerModel): void {
+    const g = this.glbPlayers[index];
+    if (!g) return;
+    g.animator.dispose();
+    this.assets.release(g.inst);
+    m.body.visible = true;
+    this.glbPlayers[index] = null;
+  }
+
+  /** Visual state for the carrier animator: only values the snapshots also carry. */
+  private carrierState(p: SimPlayer, out: CarrierVisualState): CarrierVisualState {
+    const v = p.body.linvel();
+    out.speed = Math.hypot(v.x, v.z);
+    out.vy = v.y;
+    out.onGround = p.onGround;
+    out.carrying = p.handle !== null;
+    out.stunned = p.stun > 0;
+    out.brace = out.carrying && (this.sim.grandma.emergency || this.sim.tiltDeg > 22);
+    return out;
+  }
+
+  private animateGlbPlayer(p: SimPlayer, animator: PlayerAnimator): void {
+    const state = this.carrierState(p, carrierScratch);
+    let grip: GripTarget | null = null;
+    const h = p.handle ? T.chair.handles.find((x) => x.id === p.handle) : undefined;
+    if (h) {
+      // the handle as the simulation has it: the chair group follows the interpolated chair body
+      this.chair.updateMatrixWorld(true);
+      this.chair.localToWorld(gripScratch.point.set(h.x, 0, h.z));
+      this.chair.getWorldQuaternion(_q2);
+      gripScratch.pole.set(0, 0, Math.sign(h.z)).applyQuaternion(_q2);
+      gripScratch.up.set(0, 1, 0).applyQuaternion(_q2);
+      grip = gripScratch;
+    }
+    animator.update(this.frameDt, state, grip);
+  }
+
+  /** The carrier animator for a player index (tests / debug). */
+  playerAnimator(index: number): PlayerAnimator | null {
+    return this.glbPlayers[index]?.animator ?? null;
+  }
+
+  /**
+   * Swap in the Blender chair as soon as chair.glb has loaded. It is parented inside the existing
+   * chair group (same pivot), so physics pose, handle points and the players' hands are unchanged.
+   * The procedural chair's meshes are only hidden, and come back if the GLB is ever released.
+   */
+  private ensureGlbChair(): void {
+    if (this.glbChair || !this.assets.isReady('chair')) return;
+    const inst = this.assets.instance('chair');
+    const grips = new Map<string, THREE.MeshStandardMaterial>();
+    for (const h of T.chair.handles) {
+      const g = inst.object.getObjectByName(`grip_${h.id}`) as THREE.Mesh | undefined;
+      if (!g) {
+        this.assets.release(inst); // not the model we expect: keep the procedural chair
+        return;
+      }
+      const mat = (g.material as THREE.MeshStandardMaterial).clone(); // own material per grip
+      g.material = mat;
+      grips.set(h.id, mat);
+    }
+    inst.object.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.receiveShadow = true;
+    });
+    for (const c of this.chair.children) c.visible = false;
+    this.chair.add(inst.object);
+    this.glbChair = { inst, grips };
+  }
+
+  /** Swap in the Blender Grandma as soon as grandma.glb has loaded (keeps the procedural one as fallback). */
+  private ensureGlbGrandma(): void {
+    if (this.glbGrandma || !this.assets.isReady('grandma')) return;
+    const inst = this.assets.instance('grandma');
+    const o = inst.object;
+    const head = o.getObjectByName('head');
+    const wig = o.getObjectByName('wig');
+    if (!head || !wig) {
+      this.assets.release(inst); // not the model we expect: keep the procedural Grandma
+      return;
+    }
+    const wigRoot = o.getObjectByName('wig_root') ?? null;
+    const bald = o.getObjectByName('bald_hair') ?? null;
+    const slipper = o.getObjectByName('slipper_held') ?? null;
+    if (bald) bald.visible = false;
+    if (slipper) slipper.visible = false;
+    o.traverse((c) => {
+      // skinned meshes move with their bones; their bind-pose bounds would cull wrongly mid-animation
+      if ((c as THREE.SkinnedMesh).isSkinnedMesh) c.frustumCulled = false;
+    });
+    this.scene.add(o);
+    this.grandma.root.visible = false;
+    o.add(this.grandma.zzz); // reuse the sleep "z" marker
+    // the flying wig uses the same mesh, re-centred on the head (its pivot = head centre)
+    const wigMesh = wig as THREE.Mesh;
+    const loose = new THREE.Mesh(wigMesh.geometry, wigMesh.material);
+    loose.position.set(0, -GRANDMA_HEAD_CENTRE.y, -GRANDMA_HEAD_CENTRE.z);
+    loose.castShadow = true;
+    this.looseWig.clear();
+    this.looseWig.add(loose);
+    this.glbGrandma = {
+      inst,
+      animator: new GrandmaAnimator(inst),
+      head,
+      wig,
+      wigRoot,
+      wigRest: wigRoot ? wigRoot.position.clone() : new THREE.Vector3(),
+      bald,
+      slipper,
+    };
+  }
+
+  private grandmaVisualState(): GrandmaVisualState {
+    const g = this.sim.grandma;
+    return {
+      mood: g.mood,
+      tantrum: this.sim.tantrumTimer > 0,
+      surprise: this.sim.surprises.current?.kind ?? null,
+      emergency: g.emergency,
+      fallen: g.fallen,
+      slip: g.slip,
+    };
+  }
+
+  private animateGlbGrandma(dt: number): void {
+    const G = this.glbGrandma!;
+    const state = this.grandmaVisualState();
+    G.animator.update(dt, state);
+    if (G.slipper) G.slipper.visible = state.tantrum;
+    const zzz = this.grandma.zzz;
+    zzz.visible = state.mood === 'SLEEPING' || state.surprise === 'doze';
+    if (zzz.visible) zzz.position.y = 1.35 + ((this.t * 0.5) % 0.4);
+    // wig pops up on big jumps/falls (no clip touches the wig_root bone)
+    if (G.wigRoot) {
+      const lift = this.sim.grandma.fallen ? 0.25 : Math.max(0, this.sim.chair.linvel().y - 2) * 0.05;
+      const k = Math.min(1, dt * 10);
+      const cur = G.wigRoot.position.y - G.wigRest.y;
+      G.wigRoot.position.y = G.wigRest.y + cur + (lift - cur) * k;
+    }
   }
 
   private animateGrandma(dt: number): void {

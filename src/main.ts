@@ -18,6 +18,11 @@ import type { NetworkTransport } from './multiplayer/NetworkTransport';
 import { LobbyScreen } from './ui/LobbyScreen';
 import { NETLIB_GAME_ID } from './config/network';
 import { initPoki } from './platform/Poki';
+import { DebugOverlay } from './ui/DebugOverlay';
+import { createAssetManager } from './rendering/assets';
+import { installErrorToast } from './ui/ErrorToast';
+
+installErrorToast();
 
 const pokiBuild = import.meta.env.MODE === 'poki';
 
@@ -25,12 +30,19 @@ async function boot() {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   const params = new URLSearchParams(location.search);
   const progress = new ProgressManager();
+  // Blender models load alongside the physics engine; anything not ready in time uses its
+  // procedural fallback and swaps in on the next spawn.
+  const assets = createAssetManager();
+  const loadingEl = document.getElementById('loading');
   const [sim, poki] = await Promise.all([
     Simulation.create({ aiTeammates: progress.data.aiTeammates, course: progress.data.route, seed: Math.floor(Math.random() * 2 ** 31) + 1 }),
     initPoki(),
+    assets.preload(undefined, (f) => {
+      if (loadingEl) loadingEl.textContent = `Warming up Grandma… ${Math.round(f * 100)}%`;
+    }),
   ]);
   sim.difficulty = progress.data.difficulty;
-  const renderer = new Renderer(canvas, sim);
+  const renderer = new Renderer(canvas, sim, assets);
   const input = new KeyboardInput(canvas);
   const audio = new AudioManager(progress.data.volumes);
   let commercialBreakActive = false;
@@ -357,9 +369,10 @@ async function boot() {
 
   if (!pokiBuild) {
     // Used by the standalone browser tests.
-    (window as unknown as { __ddg: unknown }).__ddg = { sim, renderer, autopilot, progress, audio, get match() { return match; } };
+    (window as unknown as { __ddg: unknown }).__ddg = { sim, renderer, assets, autopilot, get debug() { return debug; }, progress, audio, get match() { return match; } };
   }
 
+  const debug = new DebugOverlay(sim);
   let acc = 0;
   let last = performance.now();
   let fpsFrames = 0;
@@ -454,6 +467,10 @@ async function boot() {
       netBadge.textContent = `${match.isHost() ? '👑 Host' : '🌐 Online'} · ${peers} player${peers > 1 ? 's' : ''} · room ${match.code}${lat !== null ? ` · ${Math.round(lat)} ms` : ''} · ${sync}`;
     }
     renderer.render(alpha, dt);
+    debug.update(dt, {
+      role: match?.started ? (match.isHost() ? 'host' : 'client') : 'offline',
+      ping: match?.started && match.hostId && !match.isHost() ? match.transport.latency(match.hostId) : null,
+    });
     hud.update(dt, renderer.worldToScreen(renderer.grandmaHeadWorld), input.isDown('KeyQ') || touch.stabilise);
   };
   requestAnimationFrame(frame);

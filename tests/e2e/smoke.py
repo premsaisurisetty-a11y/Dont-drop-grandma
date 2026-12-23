@@ -127,6 +127,13 @@ with sync_playwright() as p:
         const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else r(n / ((performance.now() - t0) / 1000)); };
         requestAnimationFrame(f); })""")
     print(f'fps (software GL, no GPU): {fps:.1f}')
+    # ── debug overlay (F3) ──
+    page.keyboard.press('F3')
+    page.wait_for_timeout(700)
+    dbg = page.evaluate("() => { const e = document.getElementById('debug-overlay'); return { shown: getComputedStyle(e).display !== 'none', text: e.textContent } }")
+    print('debug overlay:', dbg)
+    if not dbg['shown'] or 'FPS' not in dbg['text'] or 'bodies' not in dbg['text']: ok = False; print('FAIL: F3 debug overlay')
+    page.keyboard.press('F3')
     # ── 5. phone: touch controls ──
     ctx = browser.new_context(viewport={'width': 844, 'height': 390}, is_mobile=True, has_touch=True, device_scale_factor=2)
     ph = ctx.new_page()
@@ -159,6 +166,14 @@ with sync_playwright() as p:
     cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
     print('living room touch lessons passed')
     ctx.close()
+    # ── crash toast (separate page: this error is deliberate) ──
+    ep = browser.new_page()
+    ep.goto(f'http://127.0.0.1:{PORT}/index.html')
+    ep.wait_for_function('window.__ddg !== undefined', timeout=30000)
+    ep.evaluate("() => setTimeout(() => { throw new Error('deliberate test error') }, 0)")
+    ep.locator('#error-toast button').wait_for(timeout=5000)
+    print('crash toast shown')
+    ep.close()
     browser.close()
 
 httpd.shutdown()

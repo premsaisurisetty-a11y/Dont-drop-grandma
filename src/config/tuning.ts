@@ -10,6 +10,12 @@ export const TUNING = {
 
   onboarding: { steadyHold: 0.3 },
   traffic: { crossingSeconds: 3.9, previewDistance: 7 },
+  /** Endless "Main Road": walk along a road, step into the near lane past the roadworks */
+  mainRoad: {
+    passSeconds: 5.2, // clear stretch of near lane the team needs to get past the roadworks
+    gapSeconds: 10, // time between near-lane vehicles at the start of a run (Normal)
+    gapSecondsLate: 7.8, // …and once the run is at full difficulty
+  },
 
   player: {
     radius: 0.32,
@@ -104,6 +110,9 @@ export const TUNING = {
   knock: { speed: 5.5, up: 3.5, stun: 0.55, gripLoss: 0.45 },
 
   wig: { impactSpeed: 2.4, lifetime: 18, launch: 3.5, pickup: 0.9, rescueRage: -15, lostRage: 10 },
+
+  /** Visual-only feedback thresholds (never read by the simulation) */
+  feedback: { lowGrip: 0.3 },
 
   tantrum: { duration: 3.2, swingEvery: 0.45, impulse: 9, gripHit: 0.22, rageAfter: 60 },
 

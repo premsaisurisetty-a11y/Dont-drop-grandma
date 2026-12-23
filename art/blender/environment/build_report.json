@@ -1,0 +1,1513 @@
+{
+ "inside_out": [],
+ "size_errors": [
+  "coffee_table: size [1.149, 0.565, 0.67] != [1.2, 0.5, 0.7]",
+  "potted_plant: size [0.525, 1.19, 0.505] != [0.6, 1.2, 0.6]",
+  "window: size [2.3, 1.3, 0.145] != [2.2, 1.3, 0.12]",
+  "kitchen_cabinet: size [1.0, 1.2, 1.628] != [1.0, 1.0, 1.6]",
+  "kitchen_stove: size [1.0, 1.1, 1.628] != [1.0, 1.0, 1.6]",
+  "fridge: size [1.0, 2.0, 0.959] != [1.0, 2.0, 0.9]",
+  "counter_clutter: size [0.83, 0.421, 0.415] != [0.9, 0.45, 0.5]",
+  "bar_stool: size [0.4, 0.75, 0.4] != [0.45, 0.75, 0.45]",
+  "dining_table: size [0.9, 0.98, 0.9] != [0.9, 0.75, 0.9]",
+  "dining_chair: size [0.404, 0.951, 0.476] != [0.45, 0.95, 0.5]",
+  "coat_rack: size [1.175, 1.36, 0.274] != [1.2, 1.8, 0.35]",
+  "shoe_rack: size [1.0, 0.56, 0.35] != [1.0, 0.5, 0.35]",
+  "traffic_signal: size [0.35, 1.899, 0.38] != [0.45, 1.95, 0.4]",
+  "streetlight: size [1.57, 4.355, 0.32] != [1.6, 4.4, 0.4]",
+  "bollard: size [0.22, 0.9, 0.21] != [0.25, 0.9, 0.25]",
+  "barricade: size [1.5, 1.044, 0.294] != [1.5, 1.0, 0.3]",
+  "hydrant: size [0.35, 0.7, 0.247] != [0.35, 0.7, 0.35]",
+  "house_cottage: size [6.0, 5.13, 5.33] != [6.0, 5.6, 5.0]",
+  "house_tall: size [5.2, 6.7, 5.189] != [5.0, 7.4, 5.0]",
+  "shopfront: size [6.0, 4.625, 4.455] != [6.0, 5.2, 4.0]",
+  "hedge: size [1.912, 1.0, 0.782] != [2.0, 1.0, 0.8]",
+  "tree_round: size [2.619, 4.3, 2.437] != [2.8, 4.4, 2.8]",
+  "tree_tall: size [1.669, 5.25, 1.755] != [1.8, 5.2, 1.8]",
+  "bush: size [1.306, 0.9, 1.141] != [1.4, 0.9, 1.4]",
+  "planter_plants: size [1.108, 0.59, 0.646] != [1.0, 0.55, 0.8]",
+  "bench: size [1.6, 0.9, 0.52] != [1.6, 0.9, 0.6]",
+  "mailbox: size [0.329, 1.2, 0.431] != [0.4, 1.2, 0.45]",
+  "picnic_table: size [1.8, 1.014, 1.5] != [1.8, 0.8, 1.5]",
+  "garden_gnome: size [0.24, 0.55, 0.24] != [0.32, 0.55, 0.32]",
+  "stall_canopy: size [1.0, 0.57, 1.006] != [1.0, 0.5, 1.0]",
+  "goods_flowers: size [1.25, 0.365, 0.5] != [1.4, 0.35, 0.8]",
+  "goods_cookies: size [1.3, 0.34, 0.72] != [1.4, 0.35, 0.8]",
+  "goods_veg: size [1.3, 0.32, 0.67] != [1.4, 0.35, 0.8]",
+  "beach_hut: size [2.4, 3.0, 2.5] != [2.4, 3.0, 2.4]",
+  "bingo_signage: not in scenery-props.json"
+ ],
+ "kits": {
+  "env_house": {
+   "props": 26,
+   "tris": 6836,
+   "heaviest": [
+    [
+     "bookcase_tall",
+     664
+    ],
+    [
+     "bookcase",
+     552
+    ],
+    [
+     "kitchen_stove",
+     512
+    ],
+    [
+     "counter_clutter",
+     468
+    ],
+    [
+     "potted_plant",
+     416
+    ],
+    [
+     "armchair",
+     408
+    ]
+   ],
+   "bytes": 154044
+  },
+  "env_street": {
+   "props": 13,
+   "tris": 1880,
+   "heaviest": [
+    [
+     "underpass_portal",
+     456
+    ],
+    [
+     "barricade",
+     244
+    ],
+    [
+     "traffic_barrier",
+     224
+    ],
+    [
+     "hydrant",
+     196
+    ],
+    [
+     "traffic_signal",
+     174
+    ],
+    [
+     "streetlight",
+     164
+    ]
+   ],
+   "bytes": 50932
+  },
+  "env_town": {
+   "props": 28,
+   "tris": 8734,
+   "heaviest": [
+    [
+     "bingo_hall",
+     1904
+    ],
+    [
+     "shopfront",
+     712
+    ],
+    [
+     "house_tall",
+     660
+    ],
+    [
+     "goods_veg",
+     588
+    ],
+    [
+     "house_cottage",
+     568
+    ],
+    [
+     "goods_cookies",
+     540
+    ]
+   ],
+   "bytes": 202076
+  },
+  "env_signs": {
+   "props": 14,
+   "tris": 756,
+   "heaviest": [
+    [
+     "picture_bingo",
+     62
+    ],
+    [
+     "picture_cat",
+     62
+    ],
+    [
+     "picture_fruit",
+     62
+    ],
+    [
+     "picture_portrait",
+     62
+    ],
+    [
+     "picture_sunset",
+     62
+    ],
+    [
+     "sign_grandma",
+     58
+    ]
+   ],
+   "bytes": 72880
+  }
+ },
+ "missing": [],
+ "props": {
+  "sofa_seat": {
+   "tris": 296,
+   "size": [
+    1.18,
+    1.2,
+    1.2
+   ],
+   "min": [
+    -0.59,
+    0.0,
+    -0.6
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "sofa_arm": {
+   "tris": 124,
+   "size": [
+    0.35,
+    0.95,
+    1.18
+   ],
+   "min": [
+    -0.175,
+    0.0,
+    -0.59
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "armchair": {
+   "tris": 408,
+   "size": [
+    1.088,
+    1.15,
+    0.977
+   ],
+   "min": [
+    -0.544,
+    0.0,
+    -0.497
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "coffee_table": {
+   "tris": 292,
+   "size": [
+    1.149,
+    0.565,
+    0.67
+   ],
+   "min": [
+    -0.575,
+    0.0,
+    -0.335
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "side_table": {
+   "tris": 244,
+   "size": [
+    0.54,
+    1.18,
+    0.54
+   ],
+   "min": [
+    -0.27,
+    0.0,
+    -0.27
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvGlow"
+   ]
+  },
+  "bookcase": {
+   "tris": 552,
+   "size": [
+    1.1,
+    1.4,
+    0.8
+   ],
+   "min": [
+    -0.55,
+    0.0,
+    -0.4
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "bookcase_tall": {
+   "tris": 664,
+   "size": [
+    1.0,
+    2.2,
+    0.4
+   ],
+   "min": [
+    -0.5,
+    0.0,
+    -0.2
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "wall_clock": {
+   "tris": 192,
+   "size": [
+    0.5,
+    0.5,
+    0.085
+   ],
+   "min": [
+    -0.25,
+    0.0,
+    -0.0
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "potted_plant": {
+   "tris": 416,
+   "size": [
+    0.525,
+    1.19,
+    0.505
+   ],
+   "min": [
+    -0.283,
+    0.0,
+    -0.265
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "floor_lamp": {
+   "tris": 148,
+   "size": [
+    0.45,
+    1.8,
+    0.45
+   ],
+   "min": [
+    -0.225,
+    0.0,
+    -0.225
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvGlow"
+   ]
+  },
+  "window": {
+   "tris": 168,
+   "size": [
+    2.3,
+    1.3,
+    0.145
+   ],
+   "min": [
+    -1.15,
+    0.0,
+    -0.0
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvGlow"
+   ]
+  },
+  "kitchen_cabinet": {
+   "tris": 168,
+   "size": [
+    1.0,
+    1.2,
+    1.628
+   ],
+   "min": [
+    -0.5,
+    0.0,
+    -0.8
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "kitchen_sink": {
+   "tris": 196,
+   "size": [
+    1.0,
+    1.293,
+    1.628
+   ],
+   "min": [
+    -0.5,
+    0.0,
+    -0.8
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "kitchen_stove": {
+   "tris": 512,
+   "size": [
+    1.0,
+    1.1,
+    1.628
+   ],
+   "min": [
+    -0.5,
+    0.0,
+    -0.8
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint",
+    "DDG_EnvGlow"
+   ]
+  },
+  "fridge": {
+   "tris": 244,
+   "size": [
+    1.0,
+    2.0,
+    0.959
+   ],
+   "min": [
+    -0.5,
+    0.0,
+    -0.45
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "wall_cabinet": {
+   "tris": 124,
+   "size": [
+    0.979,
+    0.7,
+    0.43
+   ],
+   "min": [
+    -0.489,
+    0.0,
+    -0.2
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "counter_clutter": {
+   "tris": 468,
+   "size": [
+    0.83,
+    0.421,
+    0.415
+   ],
+   "min": [
+    -0.42,
+    0.0,
+    -0.18
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "bar_stool": {
+   "tris": 180,
+   "size": [
+    0.4,
+    0.75,
+    0.4
+   ],
+   "min": [
+    -0.2,
+    0.0,
+    -0.2
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "dining_table": {
+   "tris": 308,
+   "size": [
+    0.9,
+    0.98,
+    0.9
+   ],
+   "min": [
+    -0.45,
+    0.0,
+    -0.45
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "dining_chair": {
+   "tris": 216,
+   "size": [
+    0.404,
+    0.951,
+    0.476
+   ],
+   "min": [
+    -0.202,
+    0.0,
+    -0.245
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "knitting_basket": {
+   "tris": 214,
+   "size": [
+    1.0,
+    0.627,
+    0.5
+   ],
+   "min": [
+    -0.5,
+    0.0,
+    -0.25
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "door_post": {
+   "tris": 36,
+   "size": [
+    0.3,
+    3.0,
+    0.4
+   ],
+   "min": [
+    -0.15,
+    0.0,
+    -0.2
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "door_lintel": {
+   "tris": 36,
+   "size": [
+    1.0,
+    0.4,
+    0.4
+   ],
+   "min": [
+    -0.5,
+    0.0,
+    -0.2
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "coat_rack": {
+   "tris": 326,
+   "size": [
+    1.175,
+    1.36,
+    0.274
+   ],
+   "min": [
+    -0.625,
+    0.44,
+    0.006
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "shoe_rack": {
+   "tris": 192,
+   "size": [
+    1.0,
+    0.56,
+    0.35
+   ],
+   "min": [
+    -0.5,
+    0.0,
+    -0.175
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "umbrella_stand": {
+   "tris": 112,
+   "size": [
+    0.323,
+    0.895,
+    0.34
+   ],
+   "min": [
+    -0.162,
+    0.0,
+    -0.17
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "road_dash": {
+   "tris": 12,
+   "size": [
+    1.0,
+    0.01,
+    0.12
+   ],
+   "min": [
+    -0.5,
+    0.0,
+    -0.06
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "crossing_stripe": {
+   "tris": 12,
+   "size": [
+    0.34,
+    0.01,
+    1.0
+   ],
+   "min": [
+    -0.17,
+    0.0,
+    -0.5
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "kerb": {
+   "tris": 60,
+   "size": [
+    1.98,
+    0.15,
+    0.3
+   ],
+   "min": [
+    -0.98,
+    0.0,
+    -0.15
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "footpath_slab": {
+   "tris": 48,
+   "size": [
+    1.97,
+    0.05,
+    1.47
+   ],
+   "min": [
+    -0.985,
+    0.0,
+    -0.735
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "traffic_signal": {
+   "tris": 174,
+   "size": [
+    0.35,
+    1.899,
+    0.38
+   ],
+   "min": [
+    -0.175,
+    0.0,
+    -0.14
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "streetlight": {
+   "tris": 164,
+   "size": [
+    1.57,
+    4.355,
+    0.32
+   ],
+   "min": [
+    -0.76,
+    0.0,
+    -0.16
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvGlow"
+   ]
+  },
+  "bollard": {
+   "tris": 98,
+   "size": [
+    0.22,
+    0.9,
+    0.21
+   ],
+   "min": [
+    -0.11,
+    0.0,
+    -0.105
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "traffic_barrier": {
+   "tris": 224,
+   "size": [
+    2.02,
+    0.78,
+    0.24
+   ],
+   "min": [
+    -1.01,
+    0.0,
+    -0.12
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "cone": {
+   "tris": 68,
+   "size": [
+    0.4,
+    0.6,
+    0.4
+   ],
+   "min": [
+    -0.2,
+    0.0,
+    -0.2
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "barricade": {
+   "tris": 244,
+   "size": [
+    1.5,
+    1.044,
+    0.294
+   ],
+   "min": [
+    -0.75,
+    -0.004,
+    -0.15
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvGlow"
+   ]
+  },
+  "underpass_portal": {
+   "tris": 456,
+   "size": [
+    8.7,
+    3.34,
+    3.24
+   ],
+   "min": [
+    -4.35,
+    0.0,
+    -1.62
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvGlow"
+   ]
+  },
+  "street_bin": {
+   "tris": 124,
+   "size": [
+    0.52,
+    0.9,
+    0.495
+   ],
+   "min": [
+    -0.26,
+    0.0,
+    -0.247
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "hydrant": {
+   "tris": 196,
+   "size": [
+    0.35,
+    0.7,
+    0.247
+   ],
+   "min": [
+    -0.175,
+    0.0,
+    -0.124
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "house_cottage": {
+   "tris": 568,
+   "size": [
+    6.0,
+    5.13,
+    5.33
+   ],
+   "min": [
+    -3.0,
+    0.0,
+    -2.5
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "house_tall": {
+   "tris": 660,
+   "size": [
+    5.2,
+    6.7,
+    5.189
+   ],
+   "min": [
+    -2.6,
+    0.0,
+    -2.5
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "shopfront": {
+   "tris": 712,
+   "size": [
+    6.0,
+    4.625,
+    4.455
+   ],
+   "min": [
+    -3.0,
+    0.0,
+    -2.0
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint",
+    "DDG_EnvGlow"
+   ]
+  },
+  "bingo_hall": {
+   "tris": 1904,
+   "size": [
+    20.2,
+    9.0,
+    8.1
+   ],
+   "min": [
+    -10.1,
+    0.0,
+    -6.1
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvGlow"
+   ]
+  },
+  "picket_fence": {
+   "tris": 60,
+   "size": [
+    2.0,
+    0.93,
+    0.065
+   ],
+   "min": [
+    -1.0,
+    0.02,
+    -0.035
+   ],
+   "mats": [
+    "DDG_EnvPaint"
+   ]
+  },
+  "hedge": {
+   "tris": 152,
+   "size": [
+    1.912,
+    1.0,
+    0.782
+   ],
+   "min": [
+    -0.956,
+    0.0,
+    -0.391
+   ],
+   "mats": [
+    "DDG_EnvPaint"
+   ]
+  },
+  "tree_round": {
+   "tris": 292,
+   "size": [
+    2.619,
+    4.3,
+    2.437
+   ],
+   "min": [
+    -1.308,
+    0.0,
+    -1.219
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "tree_tall": {
+   "tris": 140,
+   "size": [
+    1.669,
+    5.25,
+    1.755
+   ],
+   "min": [
+    -0.834,
+    0.0,
+    -0.877
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "bush": {
+   "tris": 136,
+   "size": [
+    1.306,
+    0.9,
+    1.141
+   ],
+   "min": [
+    -0.653,
+    -0.03,
+    -0.571
+   ],
+   "mats": [
+    "DDG_EnvPaint"
+   ]
+  },
+  "flower_bed": {
+   "tris": 304,
+   "size": [
+    2.0,
+    0.445,
+    0.9
+   ],
+   "min": [
+    -1.0,
+    0.0,
+    -0.45
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "planter_box": {
+   "tris": 60,
+   "size": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "min": [
+    -0.5,
+    0.0,
+    -0.5
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "planter_plants": {
+   "tris": 222,
+   "size": [
+    1.108,
+    0.59,
+    0.646
+   ],
+   "min": [
+    -0.554,
+    -0.02,
+    -0.34
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "bench": {
+   "tris": 128,
+   "size": [
+    1.6,
+    0.9,
+    0.52
+   ],
+   "min": [
+    -0.8,
+    0.0,
+    -0.26
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "mailbox": {
+   "tris": 108,
+   "size": [
+    0.329,
+    1.2,
+    0.431
+   ],
+   "min": [
+    -0.147,
+    0.0,
+    -0.216
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "lamp_post": {
+   "tris": 148,
+   "size": [
+    0.4,
+    3.3,
+    0.36
+   ],
+   "min": [
+    -0.2,
+    0.0,
+    -0.18
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvGlow"
+   ]
+  },
+  "fountain": {
+   "tris": 476,
+   "size": [
+    2.6,
+    1.7,
+    2.561
+   ],
+   "min": [
+    -1.3,
+    0.0,
+    -1.28
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "picnic_table": {
+   "tris": 128,
+   "size": [
+    1.8,
+    1.014,
+    1.5
+   ],
+   "min": [
+    -0.9,
+    -0.024,
+    -0.75
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "garden_gnome": {
+   "tris": 204,
+   "size": [
+    0.24,
+    0.55,
+    0.24
+   ],
+   "min": [
+    -0.12,
+    0.0,
+    -0.12
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "stall_counter": {
+   "tris": 48,
+   "size": [
+    1.0,
+    1.16,
+    1.01
+   ],
+   "min": [
+    -0.5,
+    0.0,
+    -0.5
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "stall_canopy": {
+   "tris": 72,
+   "size": [
+    1.0,
+    0.57,
+    1.006
+   ],
+   "min": [
+    -0.5,
+    0.01,
+    -0.5
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "stall_post": {
+   "tris": 12,
+   "size": [
+    0.12,
+    2.6,
+    0.12
+   ],
+   "min": [
+    -0.06,
+    0.0,
+    -0.06
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "goods_flowers": {
+   "tris": 412,
+   "size": [
+    1.25,
+    0.365,
+    0.5
+   ],
+   "min": [
+    -0.63,
+    0.0,
+    -0.13
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "goods_cookies": {
+   "tris": 540,
+   "size": [
+    1.3,
+    0.34,
+    0.72
+   ],
+   "min": [
+    -0.65,
+    0.0,
+    -0.35
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "goods_veg": {
+   "tris": 588,
+   "size": [
+    1.3,
+    0.32,
+    0.67
+   ],
+   "min": [
+    -0.65,
+    0.0,
+    -0.3
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "produce_crate": {
+   "tris": 228,
+   "size": [
+    0.6,
+    0.42,
+    0.45
+   ],
+   "min": [
+    -0.3,
+    0.0,
+    -0.225
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "bunting": {
+   "tris": 192,
+   "size": [
+    6.003,
+    0.578,
+    0.024
+   ],
+   "min": [
+    -3.002,
+    0.034,
+    -0.012
+   ],
+   "mats": [
+    "DDG_EnvAtlas"
+   ]
+  },
+  "beach_hut": {
+   "tris": 128,
+   "size": [
+    2.4,
+    3.0,
+    2.5
+   ],
+   "min": [
+    -1.2,
+    0.0,
+    -1.2
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "parasol": {
+   "tris": 112,
+   "size": [
+    2.0,
+    2.3,
+    2.0
+   ],
+   "min": [
+    -1.0,
+    0.0,
+    -1.0
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint"
+   ]
+  },
+  "picture_cat": {
+   "tris": 62,
+   "size": [
+    0.7,
+    0.55,
+    0.05
+   ],
+   "min": [
+    -0.35,
+    0.0,
+    -0.0
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint",
+    "DDG_EnvSigns"
+   ]
+  },
+  "picture_sunset": {
+   "tris": 62,
+   "size": [
+    0.7,
+    0.55,
+    0.05
+   ],
+   "min": [
+    -0.35,
+    0.0,
+    -0.0
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint",
+    "DDG_EnvSigns"
+   ]
+  },
+  "picture_fruit": {
+   "tris": 62,
+   "size": [
+    0.7,
+    0.55,
+    0.05
+   ],
+   "min": [
+    -0.35,
+    0.0,
+    -0.0
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint",
+    "DDG_EnvSigns"
+   ]
+  },
+  "picture_portrait": {
+   "tris": 62,
+   "size": [
+    0.7,
+    0.55,
+    0.05
+   ],
+   "min": [
+    -0.35,
+    0.0,
+    -0.0
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint",
+    "DDG_EnvSigns"
+   ]
+  },
+  "picture_bingo": {
+   "tris": 62,
+   "size": [
+    0.7,
+    0.55,
+    0.05
+   ],
+   "min": [
+    -0.35,
+    0.0,
+    -0.0
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvPaint",
+    "DDG_EnvSigns"
+   ]
+  },
+  "sign_grandma": {
+   "tris": 58,
+   "size": [
+    0.8,
+    2.325,
+    0.09
+   ],
+   "min": [
+    -0.4,
+    0.0,
+    -0.069
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvSigns"
+   ]
+  },
+  "sign_bingo": {
+   "tris": 54,
+   "size": [
+    1.2,
+    2.28,
+    0.086
+   ],
+   "min": [
+    -0.6,
+    0.0,
+    -0.065
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvSigns"
+   ]
+  },
+  "sign_roadworks": {
+   "tris": 58,
+   "size": [
+    1.1,
+    1.695,
+    0.09
+   ],
+   "min": [
+    -0.55,
+    0.0,
+    -0.069
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvSigns"
+   ]
+  },
+  "bingo_signage": {
+   "tris": 6,
+   "size": [
+    12.0,
+    6.21,
+    0.08
+   ],
+   "min": [
+    -6.0,
+    1.34,
+    0.045
+   ],
+   "mats": [
+    "DDG_EnvSigns"
+   ]
+  },
+  "sign_bakery": {
+   "tris": 54,
+   "size": [
+    3.2,
+    0.8,
+    0.12
+   ],
+   "min": [
+    -1.6,
+    0.0,
+    -0.05
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvSigns"
+   ]
+  },
+  "sign_veg": {
+   "tris": 54,
+   "size": [
+    3.2,
+    0.8,
+    0.12
+   ],
+   "min": [
+    -1.6,
+    0.0,
+    -0.05
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvSigns"
+   ]
+  },
+  "sign_flowers": {
+   "tris": 54,
+   "size": [
+    3.2,
+    0.8,
+    0.12
+   ],
+   "min": [
+    -1.6,
+    0.0,
+    -0.05
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvSigns"
+   ]
+  },
+  "sign_yarn": {
+   "tris": 54,
+   "size": [
+    3.2,
+    0.8,
+    0.12
+   ],
+   "min": [
+    -1.6,
+    0.0,
+    -0.05
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvSigns"
+   ]
+  },
+  "sign_tea": {
+   "tris": 54,
+   "size": [
+    3.2,
+    0.8,
+    0.12
+   ],
+   "min": [
+    -1.6,
+    0.0,
+    -0.05
+   ],
+   "mats": [
+    "DDG_EnvAtlas",
+    "DDG_EnvSigns"
+   ]
+  }
+ }
+}

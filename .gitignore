@@ -4,3 +4,12 @@ dist-single/
 dist-poki/
 shots/
 *.log
+
+# Blender backups and Python caches
+*.blend1
+*.blend2
+__pycache__/
+
+# Blender safety copies made before scripts reset the scene
+art/blender/_autosave/
+.cache/

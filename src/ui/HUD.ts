@@ -4,7 +4,9 @@ import { TUNING as T } from '../config/tuning';
 import { isDifficulty, type Difficulty } from '../config/difficulty';
 import { ENDLESS_LIVES, chunkAt } from '../maps/Endless';
 import { CROSSWALK_HALF_WIDTH, ROAD_HALF_WIDTH } from '../maps/Neighborhood';
-import { crossingGap } from '../maps/Movers';
+import { crossingGap, laneGap } from '../maps/Movers';
+import type { MainRoad } from '../maps/Endless';
+import type { MoverDef } from '../maps/GrandmaHouse';
 import { ACHIEVEMENTS, formatTime, type Achievement, type ProgressManager } from '../storage/ProgressManager';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -36,6 +38,14 @@ const SURPRISE_LABEL: Record<string, string> = {
 
 /** DOM HUD + overlays. Reads sim state each frame; buttons call the actions given to it. */
 export class HUD {
+  /** The endless Main Road stretch the chair is approaching or on, if any. */
+  private mainRoadAt(sim: Simulation, z: number): MainRoad | undefined {
+    if (sim.course !== 'endless') return undefined;
+    for (const c of sim.chunks.values())
+      for (const r of c.mainRoads) if (z <= r.waitZ + 3 && z > r.rule.zLo - 1) return r;
+    return undefined;
+  }
+
   private rageFill = $('rage-fill');
   private rageFace = $('rage-face');
   private timer = $('timer');
@@ -295,6 +305,7 @@ export class HUD {
     if (sim.phase === 'playing' && this.current === null) {
       const pz = me.body.translation().z;
       const livingRoom = sim.level.livingRoom;
+      let mainRoad: MainRoad | undefined;
       const road = sim.level.roads.find((crossing) => z <= crossing.z + T.traffic.previewDistance && z > crossing.z - ROAD_HALF_WIDTH - 1);
       if (sim.grandma.emergency && me.handle) msg = `HOLD ${Q} AND LEVEL THE CHAIR!`;
       else if (!me.handle && z > livingRoom.truckApproachZ) {
@@ -308,6 +319,13 @@ export class HUD {
         else if (Math.abs(sim.chairTrack.p.x) > CROSSWALK_HALF_WIDTH) msg = 'Line up on the marked crossing';
         else if (crossingGap(road, sim.moverTime, sim.trafficScale) >= T.traffic.crossingSeconds) msg = '<b>Gap in traffic</b> · Cross together';
         else msg = '<b>Traffic ahead</b> · Wait behind the line';
+      }
+      else if ((mainRoad = this.mainRoadAt(sim, z))) {
+        const vehicles = mainRoad.rule.vehicles.map((n) => sim.mover(n)?.def).filter((d): d is MoverDef => !!d);
+        const gap = laneGap(vehicles, mainRoad.rule.zLo, mainRoad.rule.zHi, sim.moverTime, sim.trafficScale);
+        const clear = gap >= mainRoad.rule.need;
+        if (z < mainRoad.rule.zHi + 0.6) msg = gap > 2.5 ? 'Keep going — back onto the footpath' : '<b>ONCOMING!</b> · Hurry back onto the footpath';
+        else msg = clear ? '<b>Gap in traffic</b> · Step round the roadworks' : '<b>Footpath closed</b> · Wait for a gap in the oncoming lane';
       }
       else if (z > livingRoom.steadyStartZ) {
         lesson = 'carry';

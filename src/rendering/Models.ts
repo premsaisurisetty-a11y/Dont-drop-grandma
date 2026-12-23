@@ -452,3 +452,61 @@ export function makeLooseWig(): THREE.Group {
   batchCharacterParts(g);
   return g;
 }
+
+/** Lorry, origin at the centre of its 5.2 × 2.3 × 2.1 m collision box, facing +X. */
+export function makeLorry(color: number): THREE.Group {
+  const g = new THREE.Group();
+  const cab = mat(color, { roughness: 0.45 });
+  const cargo = mat(0xf2efe6, { roughness: 0.7 });
+  const stripe = mat(color, { roughness: 0.5 });
+  const glass = mat(0x41647a, { roughness: 0.22 });
+  const rubber = mat(0x272a34);
+  const dark = mat(0x3a3d46);
+  const headlight = new THREE.MeshBasicMaterial({ color: 0xffedab });
+  const taillight = new THREE.MeshBasicMaterial({ color: 0xe85451 });
+  g.add(mesh(new THREE.BoxGeometry(5.1, 0.22, 1.9), dark, 0, -0.62, 0)); // chassis
+  g.add(mesh(new THREE.BoxGeometry(3.55, 1.75, 2.06), cargo, -0.75, 0.28, 0)); // box body
+  g.add(mesh(new THREE.BoxGeometry(3.57, 0.22, 2.08), stripe, -0.75, -0.18, 0));
+  g.add(mesh(new THREE.BoxGeometry(1.35, 1.45, 1.96), cab, 1.82, 0.0, 0)); // cab
+  g.add(mesh(new THREE.BoxGeometry(0.06, 0.62, 1.7), glass, 2.5, 0.3, 0)); // windscreen
+  g.add(mesh(new THREE.BoxGeometry(0.2, 0.3, 1.9), dark, 2.52, -0.55, 0)); // bumper
+  for (const x of [-1.75, -0.95, 1.75])
+    for (const z of [-0.88, 0.88]) {
+      const wheel = mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.28, 14), rubber, x, -0.73, z);
+      wheel.rotation.x = Math.PI / 2;
+      g.add(wheel);
+    }
+  for (const z of [-0.7, 0.7]) {
+    g.add(mesh(new THREE.BoxGeometry(0.06, 0.16, 0.3), headlight, 2.54, -0.25, z));
+    g.add(mesh(new THREE.BoxGeometry(0.06, 0.16, 0.26), taillight, -2.55, -0.4, z));
+  }
+  return g;
+}
+
+/** Motorbike with rider, origin at the centre of its 1.9 × 1.2 × 0.7 m collision box, facing +X. */
+export function makeBike(color: number): THREE.Group {
+  const g = new THREE.Group();
+  const paint = mat(color, { roughness: 0.4 });
+  const rubber = mat(0x272a34);
+  const metal = mat(0xb9bcc4, { metalness: 0.5, roughness: 0.35 });
+  const jacket = mat(0x2f3e66);
+  const helmet = mat(color === 0xffffff ? 0x222222 : 0xffffff, { roughness: 0.3 });
+  for (const x of [-0.62, 0.62]) {
+    const w = mesh(new THREE.TorusGeometry(0.24, 0.07, 8, 18), rubber, x, -0.3, 0);
+    g.add(w);
+  }
+  g.add(mesh(new THREE.BoxGeometry(0.9, 0.28, 0.3), paint, 0.05, -0.08, 0)); // tank + body
+  g.add(mesh(new THREE.BoxGeometry(0.5, 0.1, 0.28), mat(0x222222), -0.35, 0.08, 0)); // seat
+  g.add(mesh(new THREE.BoxGeometry(0.06, 0.5, 0.06), metal, 0.62, -0.08, 0)); // fork
+  g.add(mesh(new THREE.BoxGeometry(0.06, 0.06, 0.62), metal, 0.52, 0.2, 0)); // handlebar
+  g.add(mesh(new THREE.SphereGeometry(0.08, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffedab }), 0.72, 0.02, 0));
+  // rider
+  g.add(mesh(new THREE.CapsuleGeometry(0.17, 0.42, 4, 8), jacket, -0.2, 0.45, 0));
+  g.add(mesh(new THREE.SphereGeometry(0.17, 12, 10), helmet, -0.12, 0.88, 0));
+  for (const z of [-0.14, 0.14]) {
+    const arm = mesh(new THREE.CapsuleGeometry(0.05, 0.42, 4, 6), jacket, 0.18, 0.42, z);
+    arm.rotation.z = -1.1;
+    g.add(arm);
+  }
+  return g;
+}

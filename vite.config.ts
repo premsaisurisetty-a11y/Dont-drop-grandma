@@ -7,8 +7,15 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 export default defineConfig(({ mode }) => ({
   base: './',
   plugins: mode === 'single' ? [viteSingleFile()] : [],
+  // Blender exports (src/assets/models/**/*.glb) are static assets: hashed URLs in dist/dist-poki,
+  // inlined in the single-file build.
+  assetsInclude: ['**/*.glb'],
   build: {
     outDir: mode === 'poki' ? 'dist-poki' : mode === 'single' ? 'dist-single' : 'dist',
+    // Wipe the output folder on every build so old hashed files never pile up, and write
+    // .vite/manifest.json: the exact list of files this build uses (anything else is stale).
+    emptyOutDir: true,
+    manifest: mode !== 'single',
     target: 'es2022',
     chunkSizeWarningLimit: 3000,
   },

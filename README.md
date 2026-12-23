@@ -58,8 +58,10 @@ Continue from the front garden through **Maple Street**, **Pocket Park**, **Mark
 
 ## Endless mode
 
-Pick **Route → ♾ Endless** on the title screen (or in the co-op lobby). The road never ends: it's generated in 24 m chunks from a random seed, with 1–2 obstacles per chunk drawn from traffic crossings, stall-and-planter slaloms, toy trucks, rolling beach balls, swinging lamps, basket hurdles, spilled milk, sliding gates and ramp humps. Obstacles get denser and faster the further you go, on top of the Easy/Normal/Hard setting.
+Endless is the default route (switch with **Route** on the title screen or in the co-op lobby). The road never ends: it's generated in 24 m chunks from a random seed, with 1–2 obstacles per chunk drawn from traffic crossings, stall-and-planter slaloms, toy trucks, rolling beach balls, swinging lamps, basket hurdles, spilled milk, sliding gates and ramp humps. Obstacles get denser and faster the further you go, on top of the Easy/Normal/Hard setting.
 
+- **Main Road** stretches: you carry Grandma *along* a two-lane road. Roadworks close the footpath, so you wait for a gap in the oncoming lane, step out past them and get back on the footpath. Cars, lorries and bikes come out of underpasses at each end.
+- Crossings mix cars, lorries (wide and slow) and bikes (small and fast).
 - Every chunk starts with a checkpoint and a distance board.
 - You have **3 lives**: the third drop ends the run, and **NEW RUN** starts a fresh map with a new seed.
 - Your best distance is saved per difficulty. Two new achievements: *Marathon Gran* (500 m) and *Ultra Gran* (1,000 m).
