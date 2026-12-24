@@ -12,6 +12,13 @@ export class KeyboardInput {
 
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
+      // on a menu the keys belong to the menu: Tab, arrows, Space and Enter work its buttons and sliders
+      const el = e.target instanceof Element ? e.target : null;
+      if (el?.closest('.screen.visible')) {
+        const typing = el instanceof HTMLInputElement && el.type === 'text';
+        if (e.code === 'Escape' || (!typing && ['KeyP', 'KeyM', 'KeyR'].includes(e.code))) this.pressed.add(e.code);
+        return;
+      }
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
       if (!this.down.has(e.code)) this.pressed.add(e.code);
       this.down.add(e.code);

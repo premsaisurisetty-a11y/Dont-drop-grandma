@@ -46,7 +46,7 @@ export function gripLook(i: GripInput): GripLook {
     return { color: WHITE, emissive: 0x000000, emissiveIntensity: 0, state: 'free' };
   }
   const color = mixColor(WHITE, i.holderColor, 0.7);
-  if (i.grip < i.lowGrip) return { color, emissive: 0xff2a2a, emissiveIntensity: 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(i.t * 18)), state: 'lowGrip' };
+  if (i.grip < i.lowGrip) return { color, emissive: 0xff2a2a, emissiveIntensity: 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(i.t * 9)), state: 'lowGrip' };
   if (i.emergency) return { color, emissive: 0xffb02e, emissiveIntensity: 0.2 + 0.5 * pulse, state: 'emergency' };
   return { color, emissive: i.holderColor, emissiveIntensity: 0.12, state: 'held' };
 }

@@ -1,12 +1,12 @@
 import type { Simulation } from '../sim/Simulation';
-import type { RunStats } from '../core/types';
+import type { GrandmaMood, RunStats } from '../core/types';
 import { TUNING as T } from '../config/tuning';
+import { trafficThreats } from '../sim/Danger';
+import { TUTORIAL_STEPS } from '../sim/Tutorial';
+import { describeDrop } from './DropText';
+import { currentHint } from './Hints';
 import { isDifficulty, type Difficulty } from '../config/difficulty';
 import { ENDLESS_LIVES, chunkAt } from '../maps/Endless';
-import { CROSSWALK_HALF_WIDTH, ROAD_HALF_WIDTH } from '../maps/Neighborhood';
-import { crossingGap, laneGap } from '../maps/Movers';
-import type { MainRoad } from '../maps/Endless';
-import type { MoverDef } from '../maps/GrandmaHouse';
 import { ACHIEVEMENTS, formatTime, type Achievement, type ProgressManager } from '../storage/ProgressManager';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -26,28 +26,35 @@ export interface HudActions {
   toggleMute: () => void;
   setVolume: (key: 'master' | 'music' | 'sfx' | 'voice', v: number) => void;
   click: () => void;
+  skipTutorial: () => void;
+  replayTutorial: () => void;
+  copyPlaytest: () => void;
 }
 
+/** Fallback for the live portrait, and what the portrait frame's alarm state is based on. */
+const MOOD_FACE: Record<GrandmaMood, string> = {
+  CALM: '🙂', HAPPY: '😊', CONFUSED: '😕', SCARED: '😨', ANNOYED: '😒', ANGRY: '😠', PANICKING: '😱', SLEEPING: '😴', CELEBRATING: '🥳',
+};
+const VEHICLE_FACE: Record<string, string> = { car: '🚗', lorry: '🚚', bike: '🏍️' };
+
 const SURPRISE_LABEL: Record<string, string> = {
-  sneeze: '🤧 SNEEZE INCOMING — brace!',
-  shift: '🍑 Grandma is shifting her weight!',
-  reach: '🍪 Grandma is reaching for a cookie!',
-  doze: '😴 Grandma is dozing off…',
-  look: '👀 Grandma spotted something!',
+  sneeze: '🤧 Sneeze coming',
+  shift: '🍑 She’s shifting her weight',
+  reach: '🍪 She’s reaching for a cookie',
+  doze: '😴 She’s nodding off',
+  look: '👀 She spotted something',
 };
 
 /** DOM HUD + overlays. Reads sim state each frame; buttons call the actions given to it. */
 export class HUD {
-  /** The endless Main Road stretch the chair is approaching or on, if any. */
-  private mainRoadAt(sim: Simulation, z: number): MainRoad | undefined {
-    if (sim.course !== 'endless') return undefined;
-    for (const c of sim.chunks.values())
-      for (const r of c.mainRoads) if (z <= r.waitZ + 3 && z > r.rule.zLo - 1) return r;
-    return undefined;
-  }
-
   private rageFill = $('rage-fill');
   private rageFace = $('rage-face');
+  private rageEmoji = $('rage-emoji');
+  private bestEl = $('best');
+  private root = $('hud');
+  private traffic = { left: $('traffic-left'), right: $('traffic-right') };
+  private tutorialEl = $('tutorial');
+  private dots = $('tutorial-dots');
   private timer = $('timer');
   private distanceEl = $('distance');
   private livesEl = $('lives');
@@ -60,17 +67,24 @@ export class HUD {
   private grips = $('grips');
   private prompt = $('prompt');
   private speech = $('speech');
+  private topEl = $('top-center');
   private emergency = $('emergency');
   private emergencyBar = $('emergency-bar');
   private surprise = $('surprise');
+  private surpriseText = $('surprise-text');
+  private surpriseBar = $('surprise-bar');
+  private surpriseSeen = { key: '', total: 1 };
   private tantrum = $('tantrum-banner');
   private toast = $('toast');
   private achieveToast = $('achieve-toast');
   private toastTimer = 0;
   private achieveTimer = 0;
   private achieveQueue: Achievement[] = [];
-  private steadyPractice = 0;
   current: ScreenId | null = null;
+  private promptHtml = '';
+  private dotStep = -1;
+  /** best Endless distance when this run began (so "new best" can be shown as it happens) */
+  bestAtStart = 0;
 
   constructor(
     private sim: Simulation,
@@ -78,6 +92,7 @@ export class HUD {
     actions: HudActions,
     private touch: boolean,
   ) {
+    this.dots.innerHTML = TUTORIAL_STEPS.map(() => '<i></i>').join('');
     const on = (id: string, fn: () => void) =>
       ($(id).onclick = () => {
         actions.click();
@@ -94,6 +109,9 @@ export class HUD {
     on('btn-menu-win', actions.menu);
     on('btn-mute', actions.toggleMute);
     on('btn-achievements', () => this.showAchievements());
+    on('btn-skip-tutorial', actions.skipTutorial);
+    on('btn-tutorial', actions.replayTutorial);
+    on('btn-playtest', actions.copyPlaytest);
     on('btn-ach-back', () => this.show('screen-title'));
     const route = $<HTMLSelectElement>('route');
     route.value = progressStore.data.route;
@@ -128,7 +146,10 @@ export class HUD {
 
     sim.events.on('team', () => this.rebuildGrips());
     sim.events.on('checkpoint', ({ index }) => this.showToast(`✔ CHECKPOINT: ${sim.level.checkpoints[index]?.name.toUpperCase() ?? ''}`));
-    sim.events.on('caught', () => this.showToast('EMERGENCY CATCH! 🦸'));
+    sim.events.on('caught', ({ lastSecond, practice }) => this.showToast(practice ? 'NICE CATCH! 🦸' : lastSecond ? 'LAST-SECOND CATCH!! 🦸' : 'EMERGENCY CATCH! 🦸'));
+    sim.events.on('nearMiss', ({ what }) => this.showToast(`${VEHICLE_FACE[what] ?? ''} THAT WAS CLOSE!`));
+    sim.events.on('milestone', ({ distance }) => this.showToast(`🎉 ${distance} m!`));
+    sim.events.on('tutorial', ({ step }) => step === 'done' && this.showToast('YOU’RE READY! 🎉'));
     sim.events.on('knockback', ({ playerId }) => playerId === sim.localIndex && this.showToast('BONK!'));
     sim.events.on('cookie', ({ count, total }) => count === total && this.showToast('ALL COOKIES! 🍪'));
     sim.events.on('wig', ({ state }) => {
@@ -136,15 +157,23 @@ export class HUD {
       if (state === 'rescued') this.showToast('WIG RESCUED! 💇');
     });
     sim.events.on('release', ({ playerId, reason }) => {
-      if (playerId === sim.localIndex && (reason === 'grip' || reason === 'stretch')) this.showToast(touch ? 'Lost your grip! Tap GRAB' : 'Lost your grip! Press E');
+      if (playerId === sim.localIndex && (reason === 'grip' || reason === 'stretch')) this.showToast('LOST YOUR GRIP!');
     });
-    sim.events.on('failed', ({ message }) => {
+    sim.events.on('failed', ({ message, drop }) => {
       $('fail-msg').textContent = message;
+      const why = describeDrop(drop, (id) => sim.players[id]?.name ?? 'A teammate', sim.localIndex, touch);
+      $('fail-cause').textContent = why.title;
+      $('fail-detail').textContent = why.detail;
+      $('fail-tip').textContent = why.tip;
       const endless = sim.course === 'endless';
       const left = ENDLESS_LIVES - sim.drops;
-      $('btn-retry').innerHTML = sim.runOver ? 'NEW RUN <small>[R]</small>' : 'RETRY FROM CHECKPOINT <small>[R]</small>';
+      $('btn-retry').innerHTML = sim.runOver ? `NEW RUN${touch ? '' : ' <small>[R]</small>'}` : `RETRY${touch ? '' : ' <small>[R]</small>'}`;
+      $('btn-restart-fail').textContent = endless ? 'New run' : 'Restart level';
+      $('btn-restart-fail').style.display = sim.runOver ? 'none' : '';
       $('fail-stats').innerHTML = !endless
         ? ''
+        : sim.tutorial
+          ? 'Practice — no life lost'
         : sim.runOver
           ? `🏁 <b>${Math.floor(sim.distance)} m</b> · 🍪 ${sim.cookiesCollected} · best <b>${this.progressStore.data.endlessRecords[sim.difficulty] ?? 0} m</b>`
           : `${'❤'.repeat(left)}${'🖤'.repeat(ENDLESS_LIVES - left)} — ${left} ${left === 1 ? 'life' : 'lives'} left`;
@@ -155,6 +184,7 @@ export class HUD {
   /** Story ↔ Endless: swap the progress bar for the distance counter and reset markers. */
   private onCourseChanged(): void {
     document.body.classList.toggle('endless', this.sim.course === 'endless');
+    $('btn-pause-restart').textContent = this.sim.course === 'endless' ? 'New run' : 'Restart level';
     const goal = document.querySelector('#screen-title .goal');
     if (goal)
       goal.textContent =
@@ -183,7 +213,7 @@ export class HUD {
     this.grips.innerHTML = this.sim.players
       .map(
         (p) =>
-          `<div class="grip"><span class="dot" style="background:#${p.color.toString(16).padStart(6, '0')}"></span><span class="name">${p.id === this.sim.localIndex ? 'You' : p.name}</span><div class="bar"><div class="fill" id="grip-${p.id}"></div></div></div>`,
+          `<div class="grip${p.id === this.sim.localIndex ? ' me' : ''}" id="griprow-${p.id}"><span class="dot" style="background:#${p.color.toString(16).padStart(6, '0')}"></span><span class="name">${p.id === this.sim.localIndex ? 'You' : p.name}</span><div class="bar"><div class="fill" id="grip-${p.id}"></div></div><span class="warn">!</span></div>`,
       )
       .join('');
   }
@@ -248,12 +278,23 @@ export class HUD {
     setTimeout(() => this.show('screen-win'), 900);
   }
 
-  update(dt: number, speechPos: { x: number; y: number; visible: boolean }, holdingSteady: boolean): void {
+  /** Where the renderer should draw Grandma's face (CSS pixels). */
+  portraitRect(): { x: number; y: number; w: number; h: number } | null {
+    if (this.current !== null) return null; // menus dim the game: leave the window empty
+    const b = this.rageFace.getBoundingClientRect();
+    const e = this.rageFace.clientLeft;
+    return { x: b.left + e, y: b.top + e, w: b.width - 2 * e, h: b.height - 2 * e };
+  }
+
+  update(dt: number, speechPos: { x: number; y: number; visible: boolean }, view: { steady: boolean; yaw: number; portrait: boolean }): void {
     const sim = this.sim;
     const r = sim.rage.value;
     this.rageFill.style.width = `${r}%`;
     this.rageFill.style.background = r > 75 ? '#ff3b30' : r > 50 ? '#ff8a00' : r > 25 ? '#ffcc00' : '#4cd964';
-    this.rageFace.textContent = sim.tantrumTimer > 0 ? '🩴' : r > 75 ? '🤬' : r > 50 ? '😠' : r > 25 ? '😒' : '😊';
+    const face = sim.tantrumTimer > 0 ? '🤬' : sim.surprises.current?.kind === 'sneeze' ? '🤧' : MOOD_FACE[sim.grandma.mood];
+    if (this.rageEmoji.textContent !== face) this.rageEmoji.textContent = face;
+    this.rageFace.classList.toggle('live', view.portrait);
+    this.rageFace.classList.toggle('alarm', sim.grandma.emergency || sim.tantrumTimer > 0);
     this.timer.textContent = formatTime(sim.time);
     this.cookieCount.textContent = sim.course === 'endless' ? `🍪 ${sim.cookiesCollected}` : `🍪 ${sim.cookiesCollected}/${sim.cookies.length}`;
 
@@ -270,7 +311,15 @@ export class HUD {
       if (this.distanceEl.textContent !== dist) this.distanceEl.textContent = dist;
       const left = Math.max(0, ENDLESS_LIVES - sim.drops);
       const hearts = '❤'.repeat(left) + '🖤'.repeat(ENDLESS_LIVES - left);
-      if (this.livesEl.textContent !== hearts) this.livesEl.textContent = hearts;
+      if (this.livesEl.textContent !== hearts) {
+        this.livesEl.textContent = hearts;
+        this.livesEl.setAttribute('aria-label', `${left} lives left`);
+      }
+      const best = this.progressStore.data.endlessRecords[sim.difficulty] ?? 0;
+      const beaten = this.bestAtStart > 0 && sim.distance > this.bestAtStart;
+      const bestText = beaten ? '★ NEW BEST' : best ? `BEST ${best} m` : '';
+      if (this.bestEl.textContent !== bestText) this.bestEl.textContent = bestText;
+      this.bestEl.classList.toggle('beaten', beaten);
     } else for (const checkpoint of sim.level.checkpoints) if (z < checkpoint.z) room = checkpoint.name;
     if (this.roomName.textContent !== room) this.roomName.textContent = room;
 
@@ -284,87 +333,82 @@ export class HUD {
       if (el) {
         el.style.width = `${p.grip * 100}%`;
         el.style.opacity = p.handle ? '1' : '0.35';
+        const row = document.getElementById(`griprow-${p.id}`)!;
+        row.classList.toggle('low', !!p.handle && p.grip < T.feedback.lowGrip);
+        row.classList.toggle('mid', !!p.handle && p.grip >= T.feedback.lowGrip && p.grip < 0.5);
       }
     }
 
-    // surprise warning
+    // Grandma is about to move: what, which way, how long, and what to do about it
     const s = sim.surprises.current;
-    const surpriseText = s ? SURPRISE_LABEL[s.kind] ?? '' : '';
-    this.surprise.classList.toggle('visible', !!s && sim.phase === 'playing');
-    if (this.surprise.textContent !== surpriseText) this.surprise.textContent = surpriseText;
+    const playing = sim.phase === 'playing' && this.current === null;
+    this.surprise.classList.toggle('visible', !!s && playing);
+    if (s) {
+      const key = `${s.kind}:${s.phase}`;
+      if (key !== this.surpriseSeen.key || s.timer > this.surpriseSeen.total) this.surpriseSeen = { key, total: Math.max(0.1, s.timer) };
+      const sided = s.kind === 'shift' || s.kind === 'reach' || s.kind === 'look';
+      // chair-local +X → screen: flipped when the camera looks at her from the front
+      const right = s.dir * Math.cos(view.yaw) > 0;
+      const label = `${sided && !right ? '◀ ' : ''}${SURPRISE_LABEL[s.kind] ?? ''} — hold ${this.touch ? 'STEADY' : 'Q'}!${sided && right ? ' ▶' : ''}`;
+      if (this.surpriseText.textContent !== label) this.surpriseText.textContent = label;
+      this.surprise.classList.toggle('act', s.phase === 'act');
+      this.surpriseBar.style.width = `${Math.max(0, Math.min(1, s.timer / this.surpriseSeen.total)) * 100}%`;
+    } else this.surpriseSeen.key = '';
     this.tantrum.classList.toggle('visible', sim.tantrumTimer > 0);
 
-    // Teach from the local player's actions. A co-op guest uses the same prompts
-    // with their own input and the server's mirrored chair and grip state.
-    let msg = '';
-    let lesson = '';
-    const me = sim.human;
-    const E = this.touch ? '<b>GRAB</b>' : '<b>E</b>';
-    const Q = this.touch ? '<b>STEADY</b>' : '<b>Q</b>';
-    const J = this.touch ? '<b>JUMP</b>' : '<b>SPACE</b>';
-    if (sim.phase === 'playing' && this.current === null) {
-      const pz = me.body.translation().z;
-      const livingRoom = sim.level.livingRoom;
-      let mainRoad: MainRoad | undefined;
-      const road = sim.level.roads.find((crossing) => z <= crossing.z + T.traffic.previewDistance && z > crossing.z - ROAD_HALF_WIDTH - 1);
-      if (sim.grandma.emergency && me.handle) msg = `HOLD ${Q} AND LEVEL THE CHAIR!`;
-      else if (!me.handle && z > livingRoom.truckApproachZ) {
-        lesson = 'grab';
-        msg = this.touch ? `Tap ${E} at a glowing handle` : `Press ${E} at a glowing handle`;
-      }
-      else if (!me.handle) msg = me.regrabLock > 0 ? '' : `${E} near a glowing handle to grab`;
-      else if (sim.carriers().length < Math.min(2, sim.players.length)) msg = 'Waiting for your teammates to grab…';
-      else if (road) {
-        if (z < road.z + ROAD_HALF_WIDTH) msg = 'Keep moving across the road';
-        else if (Math.abs(sim.chairTrack.p.x) > CROSSWALK_HALF_WIDTH) msg = 'Line up on the marked crossing';
-        else if (crossingGap(road, sim.moverTime, sim.trafficScale) >= T.traffic.crossingSeconds) msg = '<b>Gap in traffic</b> · Cross together';
-        else msg = '<b>Traffic ahead</b> · Wait behind the line';
-      }
-      else if ((mainRoad = this.mainRoadAt(sim, z))) {
-        const vehicles = mainRoad.rule.vehicles.map((n) => sim.mover(n)?.def).filter((d): d is MoverDef => !!d);
-        const gap = laneGap(vehicles, mainRoad.rule.zLo, mainRoad.rule.zHi, sim.moverTime, sim.trafficScale);
-        const clear = gap >= mainRoad.rule.need;
-        if (z < mainRoad.rule.zHi + 0.6) msg = gap > 2.5 ? 'Keep going — back onto the footpath' : '<b>ONCOMING!</b> · Hurry back onto the footpath';
-        else msg = clear ? '<b>Gap in traffic</b> · Step round the roadworks' : '<b>Footpath closed</b> · Wait for a gap in the oncoming lane';
-      }
-      else if (z > livingRoom.steadyStartZ) {
-        lesson = 'carry';
-        msg = this.touch ? 'Push the <b>joystick</b> forward to carry together' : 'Use <b>W A S D</b> to carry together';
-      }
-      else if (z > livingRoom.truckApproachZ) {
-        if (this.steadyPractice < T.onboarding.steadyHold) {
-          this.steadyPractice = holdingSteady ? this.steadyPractice + dt : 0;
-        }
-        if (this.steadyPractice < T.onboarding.steadyHold) {
-          lesson = 'steady';
-          msg = `Hold ${Q} to keep the chair level`;
-        } else {
-          lesson = 'carry';
-          msg = sim.course === 'endless' ? 'Nice! Keep going — the road never ends' : 'Follow the rug around the sofa';
-        }
-      }
-      else if (z > livingRoom.truckClearZ) {
-        lesson = 'truck';
-        msg = `Toy truck ahead. Hold ${Q} and wait for a gap.`;
-      }
-      else if (sim.tiltDeg > 12) msg = `Hold ${Q} to stabilise`;
-      else if (sim.level.hurdles.some((hz) => Math.abs(pz - (hz + 0.25)) < 2.2)) msg = `Baskets! ${J} to jump`;
-      else if (sim.onSlippery(me.body.translation())) msg = 'Spilled milk — careful!';
+    // vehicles about to reach the crossing, on the side of the screen they come from
+    const threats = playing ? trafficThreats(sim) : [];
+    for (const side of ['left', 'right'] as const) {
+      const t = threats.find((x) => (x.side * Math.cos(view.yaw) < 0 ? 'left' : 'right') === side);
+      const el = this.traffic[side];
+      el.classList.toggle('visible', !!t);
+      if (!t) continue;
+      const now = t.eta < 0.05;
+      el.classList.toggle('now', now);
+      const text = `${VEHICLE_FACE[t.what] ?? '🚗'} ${now ? 'passing' : `${t.eta.toFixed(1)}s`}`;
+      if (el.textContent !== text) el.textContent = text;
     }
-    if (this.prompt.innerHTML !== msg) this.prompt.innerHTML = msg;
-    if (this.prompt.dataset.lesson !== lesson) this.prompt.dataset.lesson = lesson;
+
+    // one line at a time: the current lesson, or the most urgent problem and what fixes it
+    const hint = this.current === null ? currentHint(sim, this.touch) : null;
+    const msg = hint?.html ?? '';
+    if (this.promptHtml !== msg) this.prompt.innerHTML = this.promptHtml = msg;
+    if (this.prompt.dataset.lesson !== (hint?.id ?? '')) this.prompt.dataset.lesson = hint?.id ?? '';
     this.prompt.classList.toggle('visible', !!msg);
+    const lesson = playing ? sim.tutorial : null;
+    this.root.classList.toggle('teaching', !!lesson);
+    this.tutorialEl.classList.toggle('visible', !!lesson);
+    if (lesson && this.dotStep !== lesson.index) {
+      this.dotStep = lesson.index;
+      [...this.dots.children].forEach((d, i) => (d.className = i < lesson.index ? 'done' : i === lesson.index ? 'now' : ''));
+    }
 
     const g = sim.grandma;
     this.emergency.classList.toggle('visible', g.emergency);
-    if (g.emergency) this.emergencyBar.style.width = `${(g.emergencyTimer / sim.emergencyWindow) * 100}%`;
+    this.root.classList.toggle('emergency', g.emergency);
+    if (g.emergency) {
+      this.emergencyBar.style.width = `${Math.min(1, g.emergencyTimer / sim.emergencyWindow) * 100}%`;
+      // the two things the catch needs, ticked off as they happen
+      const need = (id: string, ok: boolean, text: string) => {
+        const el = $(id);
+        el.classList.toggle('ok', ok);
+        const t = `${ok ? '✔' : '○'} ${text}`;
+        if (el.textContent !== t) el.textContent = t;
+      };
+      need('need-steady', view.steady, this.touch ? 'Hold STEADY' : 'Hold Q');
+      need('need-level', sim.tiltDeg < T.balance.recoverTiltDeg, 'Chair level');
+    }
 
     // speech bubble over Grandma
     const show = g.lineTimer > 0 && speechPos.visible && !!g.line;
     this.speech.classList.toggle('visible', show);
     if (show) {
       if (this.speech.textContent !== g.line) this.speech.textContent = g.line;
-      this.speech.style.transform = `translate(${speechPos.x}px, ${speechPos.y - 40}px) translate(-50%, -100%)`;
+      // keep the whole bubble on the screen and below the meters
+      const half = this.speech.offsetWidth / 2 + 6;
+      const x = Math.max(half, Math.min(window.innerWidth - half, speechPos.x));
+      const y = Math.max(this.topEl.offsetTop + this.topEl.offsetHeight + this.speech.offsetHeight + 8, speechPos.y - 40);
+      this.speech.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
     }
 
     this.toastTimer -= dt;

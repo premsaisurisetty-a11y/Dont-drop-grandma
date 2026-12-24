@@ -6,6 +6,7 @@ client mirrors the host, host leaves -> client takes over as host.
 """
 import http.server, socketserver, threading, functools, sys, os
 from playwright.sync_api import sync_playwright
+from returning import RETURNING  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
 
 ROOT = os.path.join(os.path.dirname(__file__), '..', '..', 'dist')
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -49,6 +50,7 @@ with sync_playwright() as p:
                                 args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling',
                                       '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'])
     ctx = browser.new_context(viewport={'width': 960, 'height': 540})
+    ctx.add_init_script(RETURNING)
     A, B = ctx.new_page(), ctx.new_page()
     for pg in (A, B):
         pg.on('pageerror', lambda e: errors.append(str(e)))

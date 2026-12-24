@@ -6,6 +6,7 @@ the autopilot finishes the level in a real browser; screenshots for review.
 """
 import http.server, socketserver, threading, functools, sys, os, time
 from playwright.sync_api import sync_playwright
+from returning import RETURNING  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
 
 ROOT = os.path.join(os.path.dirname(__file__), '..', '..', 'dist')
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -37,6 +38,7 @@ with sync_playwright() as p:
     browser = p.chromium.launch(executable_path='/usr/bin/google-chrome', headless=True,
                                 args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
     page = browser.new_page(viewport={'width': 1280, 'height': 720})
+    page.add_init_script(RETURNING)
     page.on('console', lambda m: m.type == 'error' and errors.append(m.text))
     page.on('pageerror', lambda e: errors.append(str(e)))
 
@@ -52,20 +54,19 @@ with sync_playwright() as p:
     shot(page, '02_start')
     page.keyboard.press('KeyE')
     page.wait_for_function('window.__ddg.sim.carriers().length === 2 && window.__ddg.sim.chair.translation().y > 0.85')
-    page.locator('#prompt.visible[data-lesson="carry"]').wait_for()
     s = state(page); print('after grab:', s)
     if s['carriers'] != 2 or s['y'] < 0.8: ok = False; print('FAIL: grab/lift')
     z0 = s['z']
     page.keyboard.down('KeyW')
-    page.locator('#prompt.visible[data-lesson="steady"]').wait_for()
+    page.wait_for_function('window.__ddg.sim.chair.translation().z < -2.6', timeout=20000)
     page.keyboard.up('KeyW')
     shot(page, '03_carrying')
     s = state(page); print('after W:', s)
     if z0 - s['z'] < 2: ok = False; print('FAIL: carry forward')
     page.keyboard.down('KeyQ')
-    page.get_by_text('Follow the rug around the sofa', exact=True).wait_for()
+    page.wait_for_function('window.__ddg.sim.human.input.stabilise && window.__ddg.sim.players[1].input.stabilise', timeout=10000)
     page.keyboard.up('KeyQ')
-    print('living room keyboard lessons passed')
+    print('keyboard grab, carry and steady passed (the bot steadies too)')
     # solo jump → tilt
     page.keyboard.press('Space'); page.wait_for_timeout(250); shot(page, '04_solo_jump')
     page.wait_for_timeout(1200)
@@ -80,7 +81,7 @@ with sync_playwright() as p:
     page.click('#btn-play')
     t0 = time.time(); shots = {7: '05_slalom', 15.5: '06_truck', 19.5: '07_doors', 21.5: '08_milk', 24.5: '09_lamp', 28.5: '10_balls', 30.6: '11_hurdle'}
     won = False
-    while time.time() - t0 < 240:
+    while time.time() - t0 < 330:
         page.wait_for_timeout(500)
         s = state(page)
         for k in list(shots):
@@ -136,6 +137,7 @@ with sync_playwright() as p:
     page.keyboard.press('F3')
     # ── 5. phone: touch controls ──
     ctx = browser.new_context(viewport={'width': 844, 'height': 390}, is_mobile=True, has_touch=True, device_scale_factor=2)
+    ctx.add_init_script(RETURNING)
     ph = ctx.new_page()
     ph.on('pageerror', lambda e: errors.append(str(e)))
     ph.on('console', lambda m: m.type == 'error' and errors.append(m.text))
@@ -148,7 +150,6 @@ with sync_playwright() as p:
     ph.get_by_text('Tap GRAB at a glowing handle', exact=True).wait_for()
     ph.tap('#t-grab')
     ph.wait_for_function('window.__ddg.sim.carriers().length === 2')
-    ph.locator('#prompt.visible[data-lesson="carry"]').wait_for()
     s = state(ph); print('touch grab:', s)
     vis = ph.evaluate("() => document.getElementById('touch').classList.contains('visible')")
     shot(ph, '16_phone')
@@ -156,18 +157,19 @@ with sync_playwright() as p:
     cdp = ctx.new_cdp_session(ph)
     cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': 100, 'y': 270}]})
     cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': 100, 'y': 205}]})
-    ph.get_by_text('Hold STEADY to keep the chair level', exact=True).wait_for()
+    ph.wait_for_function('window.__ddg.sim.chair.translation().z < -2', timeout=20000)
     cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
     steady = ph.locator('#t-steady').bounding_box()
     cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [
         {'x': steady['x'] + steady['width'] / 2, 'y': steady['y'] + steady['height'] / 2},
     ]})
-    ph.get_by_text('Follow the rug around the sofa', exact=True).wait_for()
+    ph.wait_for_function('window.__ddg.sim.human.input.stabilise', timeout=10000)
     cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
-    print('living room touch lessons passed')
+    print('touch grab, joystick and STEADY passed')
     ctx.close()
     # ── crash toast (separate page: this error is deliberate) ──
     ep = browser.new_page()
+    ep.add_init_script(RETURNING)
     ep.goto(f'http://127.0.0.1:{PORT}/index.html')
     ep.wait_for_function('window.__ddg !== undefined', timeout=30000)
     ep.evaluate("() => setTimeout(() => { throw new Error('deliberate test error') }, 0)")

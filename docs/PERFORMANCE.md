@@ -3,7 +3,7 @@
 | Metric | Value | Notes |
 |---|---|---|
 | Production JS bundle | 5.3 MB raw / **1.9 MB gzip** | Mostly Rapier WASM, inlined as base64 by the `-compat` package |
-| CSS | 15 KB | |
+| CSS + typeface | 39 KB raw / 8.4 KB gzip + 30 KB Fredoka (woff2) | |
 | Blender assets (GLB) | characters + chair + cookie 567 KB, vehicles 155 KB, **environment kits 283 KB / 124 KB gzip** | each file downloaded once and cached; see docs/ASSET_MANIFEST.md |
 | Audio assets | 0 KB | Everything synthesised |
 | Netlib (previously measured) | 23 KB | Bundled with the game to keep multiplayer available in open tabs during deployments |
@@ -33,7 +33,7 @@ several Endless chunks (seed 4242) and reads `renderer.info` after a few frames 
 | Endless chunk 1 | 262 → **216** | 48.6k → 85.2k | 319 → 272 | 222 → 230 | 45 → 48 |
 | Endless chunk 4 | 274 → **213** | 54.4k → 91.1k | 336 → 292 | 243 → 250 | 46 → 49 |
 | Endless chunk 9 | 268 → **212** | 52.1k → 100.5k | 330 → 271 | 243 → 235 | 46 → 49 |
-| Endless Main Road | 291 → **242** | 57.8k → 97.1k | 336 → 288 | 222 → 236 | 44 → 47 |
+| Endless Main Road (since removed) | 291 → **242** | 57.8k → 97.1k | 336 → 288 | 222 → 236 | 44 → 47 |
 | Endless long run (chunks 10–130), mean / max | 283 / 319 → **250 / 271** | 53.6k → 95.8k | | 248→265 vs 251→273 over the run | |
 
 - **Draw calls:** lower or equal in 9 of 13 views (up to −22 %); +7 to +27 in the market and plaza,
@@ -48,6 +48,30 @@ several Endless chunks (seed 4242) and reads `renderer.info` after a few frames 
   batch frees its instance buffers when it streams out, and kit geometry is shared.
 - **Download:** +283 KB raw / +124 KB gzipped for the four kits (81 props).
 - Mobile viewport (390×844 @2×, market): 202 calls, 100.9k triangles.
+
+## Interface upgrade: before / after (2026-12-24, software rendering, 1280×720)
+
+| Download, gzipped, without models | Before | After | Added |
+|---|---|---|---|
+| Normal build | 1,951 KB | 1,999 KB | **+48 KB** (30 typeface, 12 script, 4 styles, 2 page) |
+| Poki build | 1,925 KB | 1,973 KB | +48 KB |
+| Single file | 2,500 KB | 2,551 KB | +51 KB |
+
+| View | Draw calls | Triangles |
+|---|---|---|
+| Menu, Endless | 164 → 147 | 65.5k → 77.3k |
+| Menu, Road to Bingo (looks down the furnished house) | 164 → 322 | 73.3k → 116.5k |
+| Playing, Endless | 175 → 164 | 70.2k → 70.8k |
+| Playing, Road to Bingo | 175 → 175 | 78.0k → 78.0k |
+
+- Endless views vary by a few dozen calls between runs because every route is random. Every particle on screen at once adds
+  at most 2 draw calls and about 6,000 triangles; none are drawn when nothing is happening.
+- Script time per frame: HUD 0.22 → 0.23 ms in Endless and 0.24 → 0.54 ms in the story house; effects under 0.1 ms.
+- The menu's four carriers exist only while a menu is open. Going to the menu and back 14 times: textures level off at 63.
+  (The first version leaked about 13 per visit; `AssetManager.release` now frees each character's skeleton.)
+- Graphics levels: Low = 0.75× resolution, no shadows, 30 particles per pool; Medium = 1×, 1024² shadows; High = up to 1.75×,
+  2048² shadows; Auto = as before, lowers the resolution when frames are slow.
+- Frame rate on real devices is still unmeasured.
 
 ## Already in place
 - Fixed-step physics with interpolation (render rate independent of physics)

@@ -1,3 +1,6 @@
+import { clearView, framing, type Blocker } from './CameraRig';
+import { DangerCues } from './DangerCues';
+import { prefersReducedMotion } from '../ui/motion';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Simulation, SimPlayer, Tracked } from '../sim/Simulation';
@@ -8,12 +11,11 @@ import { GrandmaAnimator, type GrandmaVisualState } from './GrandmaAnimator';
 import { gripLook } from './ChairFeedback';
 import { PlayerAnimator, type CarrierVisualState, type GripTarget } from './PlayerAnimator';
 import { makeTeamMarker } from './TeamMarker';
-import { PaintCache, VehicleAnimator, isVehicle, laneRampPose, laneYaw, makeContactShadow, vehiclePaint, type VehicleModel } from './VehicleVisuals';
-import { buildTrench, chunkTrenches, cutOpenings } from './Underpass';
+import { PaintCache, VehicleAnimator, isVehicle, makeContactShadow, vehiclePaint, type VehicleModel } from './VehicleVisuals';
 import { createAssetManager } from './assets';
 import { SceneryKit, batchStats, buildBatch } from './Scenery';
 import { Atmosphere } from './Atmosphere';
-import { chunkScenery, storyScenery, storySection, type Placement } from '../maps/Scenery';
+import { DOOR_FRAMES, chunkScenery, storyScenery, storySection, type Placement } from '../maps/Scenery';
 import { makeBall, makeBike, makeLorry, makeCar, makeChair, makeDoor, makeGrandma, makeLamp, makeLooseWig, makePlayer, makeTruck, type GrandmaModel, type PlayerModel } from './Models';
 import { NEIGHBORHOOD, ROAD_HALF_WIDTH, CROSSWALK_HALF_WIDTH } from '../maps/Neighborhood';
 import { crossingGap } from '../maps/Movers';
@@ -96,6 +98,14 @@ function lerpTrack(t: Tracked, alpha: number, outP: THREE.Vector3, outQ: THREE.Q
 }
 
 /** Renders the simulation. Reads sim state only; never writes to it. */
+/** Grandma and the lights are also on this layer, so the HUD portrait draws only her. */
+const PORTRAIT_LAYER = 1;
+/** The camera looks this far (m) past the team. */
+const LOOK_PAST = 0.9;
+/** Vehicles beyond the edge of the ground are not drawn (their lanes wrap round out there). */
+const TRAFFIC_VISIBLE = 23.5;
+const _look = new THREE.Vector3();
+
 export class Renderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -150,6 +160,8 @@ export class Renderer {
   readonly grandmaHeadWorld = new THREE.Vector3();
   private pixelRatioCap: number;
   private t = 0;
+  /** grip rings, lean arrows, handle beacon */
+  readonly cues = new DangerCues(prefersReducedMotion());
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -185,6 +197,10 @@ export class Renderer {
     this.scene.add(sun, sun.target);
     this.sun = sun;
     this.atmosphere = new Atmosphere(this.scene, hemi, sun);
+    hemi.layers.enable(PORTRAIT_LAYER);
+    sun.layers.enable(PORTRAIT_LAYER);
+    this.renderer.info.autoReset = false; // two passes per frame: count them together
+    this.scene.add(this.cues.root);
 
     this.scene.add(this.levelRoot);
     this.buildCourse();
@@ -198,7 +214,7 @@ export class Renderer {
     // handle markers (glow when a handle is free and you're close)
     for (let i = 0; i < 4; i++) {
       const m = new THREE.Mesh(
-        new THREE.TorusGeometry(0.16, 0.025, 8, 24),
+        new THREE.TorusGeometry(0.22, 0.04, 8, 28),
         new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }),
       );
       m.rotation.x = Math.PI / 2;
@@ -673,14 +689,10 @@ export class Renderer {
     const g = new THREE.Group();
     g.userData = { z0: c.z0, z1: c.z1 };
     const plan = this.kitScenery ? chunkScenery(this.sim.seed, c) : null;
-    // Main Road underpasses: open the ground under each portal and draw the tunnel ramp the traffic dives along
-    const trenches = c.mainRoads.length ? chunkTrenches(c) : [];
-    const holes = trenches.map((t) => t.trench);
     for (const b of c.boxes) {
       if (b.kind === 'boundary' || plan?.replaces.has(b.name)) continue;
-      for (const piece of holes.length ? cutOpenings(b, holes) : [b]) g.add(this.buildBox(piece));
+      g.add(this.buildBox(b));
     }
-    for (const t of trenches) g.add(buildTrench(t.trench, t.lane));
     if (c.roads.length) this.buildNeighborhood(g, c.roads, false);
     if (plan) g.add(buildBatch(this.kit, plan.placements, `chunk ${c.index} scenery`));
     // scenery outside the fences
@@ -774,6 +786,8 @@ export class Renderer {
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    this.frame = framing(w / h);
+    this.camera.fov = this.frame.fov;
     this.camera.updateProjectionMatrix();
   }
 
@@ -838,23 +852,10 @@ export class Renderer {
           this.fitVehicleModel(r, m.def);
         }
         r.anim?.update(this.frameDt, Math.hypot(m.v.x, m.v.z));
+        r.obj.visible = Math.abs(_p.x) < TRAFFIC_VISIBLE;
       }
       if (m.def.model === 'truck') r.obj.rotation.y = m.v.x > 0 ? 0 : Math.PI;
       if (m.def.model === 'ball') r.obj.rotation.z = -_p.x / 0.45; // roll
-      if (m.def.motion.type === 'lane') {
-        // models face +X. Near the lane ends they drive down the underpass ramp into the tunnel (visual pose
-        // on the ramp, nose pitched with it); parked vehicles (y = -6) stay hidden underground as before.
-        const lane = m.def.motion;
-        let pitch = 0;
-        if (_p.y > -5 && 'box' in m.def.shape) {
-          const pose = laneRampPose(lane, _p.z, m.def.shape.box[2]);
-          r.obj.position.y = pose.y;
-          pitch = pose.pitch;
-        }
-        r.obj.rotation.set(0, laneYaw(lane.zStart, lane.zEnd), pitch);
-        const shadow = r.obj.getObjectByName('contact_shadow');
-        if (shadow) shadow.visible = r.obj.position.y > lane.y - 0.05;
-      }
       if (r.cord && m.def.motion.type === 'pendulum') {
         const pos = r.cord.geometry.attributes.position as THREE.BufferAttribute;
         pos.setXYZ(0, ...m.def.motion.pivot);
@@ -956,7 +957,10 @@ export class Renderer {
     // shadow camera follows the action
     this.sun.position.set(chairP.x + 6, 14, chairP.z + 6);
     this.sun.target.position.set(chairP.x, 0, chairP.z);
+    this.cues.update(dt, sim, this.chair, this.camera);
+    this.renderer.info.reset();
     this.renderer.render(this.scene, this.camera);
+    this.portraitLive = this.drawPortrait();
   }
 
   /** Hide scenery sections / chunks that lie wholly beyond the fog (they would be fog-coloured anyway). */
@@ -1133,6 +1137,7 @@ export class Renderer {
     o.traverse((c) => {
       // skinned meshes move with their bones; their bind-pose bounds would cull wrongly mid-animation
       if ((c as THREE.SkinnedMesh).isSkinnedMesh) c.frustumCulled = false;
+      c.layers.enable(PORTRAIT_LAYER);
     });
     this.scene.add(o);
     this.grandma.root.visible = false;
@@ -1261,32 +1266,120 @@ export class Renderer {
     m.wig.position.y += (lift - m.wig.position.y) * k;
   }
 
+  /** Solid things tall enough to hide the team, for the current course (vehicles are added per frame). */
+  private viewBlockers(): Blocker[] {
+    const sim = this.sim;
+    const key = `${sim.levelVersion}:${[...sim.chunks.keys()].join()}`;
+    if (key !== this.blockerKey) {
+      this.blockerKey = key;
+      const boxes = [...sim.level.boxes, ...[...sim.chunks.values()].flatMap((c) => c.boxes)];
+      this.blockers = boxes
+        .filter((b) => b.collide !== false && b.kind !== 'boundary' && b.pos[1] + b.half[1] > 1.1)
+        .map((b) => ({ c: { x: b.pos[0], y: b.pos[1], z: b.pos[2] }, h: { x: b.half[0], y: b.half[1], z: b.half[2] } }));
+      if (sim.course === 'story') for (const f of DOOR_FRAMES) this.blockers.push({ c: { x: 0, y: 2.75, z: f.z }, h: { x: f.gap + 0.3, y: 0.25, z: 0.25 } });
+    }
+    const near = this.sim.chairTrack.p;
+    const live = sim.movers
+      .filter((m) => 'box' in m.def.shape && m.def.model !== 'truck' && Math.abs(m.track.p.z - near.z) < 10 && Math.abs(m.track.p.x - near.x) < 8)
+      .map((m) => {
+        const h = (m.def.shape as { box: [number, number, number] }).box;
+        return { c: m.track.p, h: { x: h[0], y: h[1], z: h[2] } };
+      });
+    return live.length ? [...this.blockers, ...live] : this.blockers;
+  }
+
+  private cameraSpot(target: THREE.Vector3, lift: number, zoom: number): THREE.Vector3 {
+    const f = this.frame;
+    const pitch = Math.min(1.3, this.camPitch + f.pitch + lift);
+    const dist = f.dist * zoom;
+    const p = new THREE.Vector3(
+      target.x + Math.sin(this.camYaw) * Math.cos(pitch) * dist,
+      target.y + Math.sin(pitch) * dist + 0.6 * zoom,
+      target.z + Math.cos(this.camYaw) * Math.cos(pitch) * dist,
+    );
+    if (this.sim.course === 'endless') {
+      p.x = THREE.MathUtils.clamp(p.x, -(ENDLESS_HALF - 0.4), ENDLESS_HALF - 0.4);
+      p.z = Math.min(p.z, 6.6);
+    } else {
+      const cameraWidth = this.sim.human.track.p.z > NEIGHBORHOOD.startZ ? 5.6 : NEIGHBORHOOD.halfWidth - 0.4;
+      p.x = THREE.MathUtils.clamp(p.x, -cameraWidth, cameraWidth);
+      p.z = THREE.MathUtils.clamp(p.z, NEIGHBORHOOD.endZ + 0.6, 3.6);
+    }
+    return p;
+  }
+
   private updateCamera(dt: number): void {
-    const me = this.sim.human;
-    const pp = me.track.p;
+    const pp = this.sim.human.track.p;
     const c = this.sim.chairTrack.p;
     const target = new THREE.Vector3(pp.x * 0.55 + c.x * 0.45, 1.0, pp.z * 0.55 + c.z * 0.45);
-    const dist = 6.6;
-    const off = new THREE.Vector3(
-      Math.sin(this.camYaw) * Math.cos(this.camPitch) * dist,
-      Math.sin(this.camPitch) * dist + 0.6,
-      Math.cos(this.camYaw) * Math.cos(this.camPitch) * dist,
-    );
-    const desired = target.clone().add(off);
-    if (this.sim.course === 'endless') {
-      desired.x = THREE.MathUtils.clamp(desired.x, -(ENDLESS_HALF - 0.4), ENDLESS_HALF - 0.4);
-      desired.z = Math.min(desired.z, 6.6);
-    } else {
-      const cameraWidth = pp.z > NEIGHBORHOOD.startZ ? 5.6 : NEIGHBORHOOD.halfWidth - 0.4;
-      desired.x = THREE.MathUtils.clamp(desired.x, -cameraWidth, cameraWidth);
-      desired.z = THREE.MathUtils.clamp(desired.z, NEIGHBORHOOD.endZ + 0.6, 3.6);
-    }
+    // walls, shelves, lorries: rise over them if that's enough, otherwise move in front of them
+    const eyes = [{ x: pp.x, y: 1.3, z: pp.z }, { x: c.x, y: 1.7, z: c.z }];
+    const want = clearView(eyes, (lift) => this.cameraSpot(target, lift, 1), this.viewBlockers());
+    // get out of the way quickly, settle back slowly, so passing things don't make the view pump
+    const ease = (cur: number, to: number, closer: boolean) => cur + (to - cur) * (1 - Math.exp(-dt * (closer ? 7 : 1.8)));
+    this.view.lift = ease(this.view.lift, want.lift, want.lift > this.view.lift);
+    this.view.zoom = ease(this.view.zoom, want.zoom, want.zoom < this.view.zoom);
+    const desired = this.cameraSpot(target, this.view.lift, this.view.zoom);
+    // look a little past the team: what's coming matters more than what's behind
+    const look = target.clone();
+    look.x -= Math.sin(this.camYaw) * LOOK_PAST;
+    look.z -= Math.cos(this.camYaw) * LOOK_PAST;
     const k = 1 - Math.exp(-dt * 8);
     this.camPos.lerp(desired, k);
-    this.camLook.lerp(target, k);
+    this.camLook.lerp(look, k);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
   }
+
+  /**
+   * Grandma faces away from the gameplay camera, so her real face is drawn a second time into a small
+   * window in the HUD (the camera itself is never taken away from the player). Returns false when it
+   * can't be shown: model not loaded, or the device is already struggling.
+   */
+  private drawPortrait(): boolean {
+    const r = this.portraitRect;
+    const G = this.glbGrandma;
+    if (!r || !G || this.renderer.getPixelRatio() <= 0.75 || r.w < 8) return false;
+    const root = G.inst.object;
+    root.getWorldQuaternion(_q2);
+    const cam = this.portraitCam;
+    cam.up.set(0, 1, 0).applyQuaternion(_q2);
+    cam.position.set(0.22, 0.02, -1.25).applyQuaternion(_q2).add(this.grandmaHeadWorld);
+    cam.position.y += 0.05;
+    cam.lookAt(_look.set(0, 0.07, 0).applyQuaternion(_q2).add(this.grandmaHeadWorld));
+    const R = this.renderer;
+    const y = window.innerHeight - r.y - r.h;
+    const bg = this.scene.background;
+    this.scene.background = this.portraitBg;
+    R.shadowMap.autoUpdate = false;
+    R.setScissorTest(true);
+    R.setScissor(r.x, y, r.w, r.h);
+    R.setViewport(r.x, y, r.w, r.h);
+    R.render(this.scene, cam);
+    R.setScissorTest(false);
+    R.setViewport(0, 0, window.innerWidth, window.innerHeight);
+    R.shadowMap.autoUpdate = true;
+    this.scene.background = bg;
+    return true;
+  }
+
+  /** Where the HUD's face window is on screen (CSS pixels), or null for none. */
+  setPortraitRect(r: { x: number; y: number; w: number; h: number } | null): void {
+    this.portraitRect = r;
+  }
+  /** Whether Grandma's live face was drawn in the last frame (the HUD shows an emoji otherwise). */
+  portraitLive = false;
+  private portraitRect: { x: number; y: number; w: number; h: number } | null = null;
+  private portraitCam = (() => {
+    const c = new THREE.PerspectiveCamera(34, 1, 0.1, 10);
+    c.layers.set(PORTRAIT_LAYER);
+    return c;
+  })();
+  private portraitBg = new THREE.Color(0xffdfae);
+  private view = { lift: 0, zoom: 1 };
+  private frame = framing(16 / 9);
+  private blockers: Blocker[] = [];
+  private blockerKey = '';
 
   /** Adaptive resolution: drop pixel ratio when frames are slow. */
   adaptQuality(fps: number): void {

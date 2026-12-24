@@ -1,4 +1,6 @@
 import type { HandleId } from '../config/tuning';
+import type { Disturbance, DropInfo } from '../sim/DropCause';
+import type { TutorialStep } from '../sim/Tutorial';
 
 export interface Vec3 {
   x: number;
@@ -71,10 +73,16 @@ export type GameEvents = {
   release: { playerId: number; reason: ReleaseReason };
   checkpoint: { index: number };
   impact: { speed: number };
-  emergency: { window: number };
-  caught: Record<string, never>;
-  fall: Record<string, never>;
-  failed: { message: string };
+  /** `why` = what slid her there (a hint for the players while they save her) */
+  emergency: { window: number; why?: Disturbance };
+  caught: { timeLeft: number; lastSecond: boolean; practice?: boolean };
+  fall: DropInfo;
+  failed: { message: string; drop: DropInfo };
+  /** a vehicle just missed the team on a crossing */
+  nearMiss: { what: string };
+  /** Endless: a round distance was passed */
+  milestone: { distance: number };
+  tutorial: { step: TutorialStep | 'skipped' };
   won: RunStats;
   restart: Record<string, never>;
   knockback: { playerId: number };

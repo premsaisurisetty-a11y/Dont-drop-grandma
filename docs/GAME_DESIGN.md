@@ -68,3 +68,81 @@ For solo, bots should reliably hold formation at low speed and recover behind th
 | **Roblox version** | Rebuild the polished first room in Roblox Studio with two carriers, including drops and retries. Expand once the chair feels right on that platform. | Two players on separate devices join, carry, drop, and retry. The mobile inputs and camera give the same clear information as the browser version. |
 
 Use the existing procedural art to test timing and readability. Upgrade Grandma, the chair, and the living room first with original work in Blender and the current codebase. Defer public leaderboards, matchmaking expansion, and additional modes until the first chapter can sustain repeat play. The current browser build already supplies the chair simulation, Grandma reactions, checkpoints, bots, and hosted co-op needed to start the first milestone.
+
+---
+
+## First-time experience, feedback and feel (as built, Dec 2026)
+
+### Tutorial
+Seven lessons on the real route, one line at a time: approach → grab → carry together → turn → steady → first obstacle → catch.
+Nothing blocks the player and there are no intro screens. It runs once for solo players (saved locally), can be skipped with **T** or a
+button, and replayed from the pause menu. While it runs Grandma's surprises are off, rules are as forgiving as Easy, and drops cost no life.
+The practice slip gives 6 s; after three misses it moves on. In Endless the first two chunks are laid out by hand for it; every later chunk is seeded as usual.
+
+### What tells you something is wrong
+
+| Problem | In the world | On the HUD | Sound | What helps |
+|---|---|---|---|---|
+| Low grip | Ring over the handle empties, turns red with "!" | Your bar shakes, "!" | squeak | stop sprinting, hold STEADY |
+| Leaning | 1–3 arrows on the floor, on the side she's sliding to | balance bubble | creak | STEADY |
+| Traffic | crossing light | red arrow on the side it's coming from, with seconds | horn while you're on the road | wait, or keep moving |
+| Surprise | her animation | what, which side, time left | her voice | STEADY |
+| Slipping | carriers brace, amber grips | timer plus two ticks: steady held, chair level | quickening heartbeat, music dips | STEADY and stand still |
+| Off the chair | bouncing arrow on the nearest free handle | "Run back to a handle!" | | GRAB |
+
+Grandma's face: she looks away from the camera, so her real face is drawn live in a small HUD window (an emoji on slow devices).
+The gameplay camera is never taken away.
+
+### Why did she fall?
+The simulation blames each bit of sliding on whatever was upsetting the chair at that moment; the largest share is the cause. Reasons: traffic,
+hazard, collision, lost grip, let go, tantrum, surprise, jump, sprint, or simply tilted too far. If the catch window ran out, the screen says so first
+and then how it began. The host decides; guests get the same reason in the event and the snapshot.
+
+## Feel and difficulty: values and evidence
+
+All measurements are **simulated players** (`npm run report:feel`), useful for comparing settings, not proof of fun. Human results go in `docs/PLAYTEST.md`.
+
+### Carrying and bots (Duo)
+
+| Change | Before → after | Why | Measured before → after |
+|---|---|---|---|
+| `carry.armLift` | none → 0.16 m | a plain walking corner tipped her more than a sprinting one | 90° corner 28° → 21°; weave 27° → 20° |
+| `carry.aloneSpeed`, `liftOff` | none → 0.12, 0.45 s | grabbing and setting off before the bot had hold reared the chair over: exactly what beginners do | drops in 112 such grabs 12 → 0 |
+| `ai.brakeDelay` | 0.22 (same as starts) → 0.10 s | bots kept pushing after you turned back | speed mismatch 8.4 → 6.7 m/s; lowest grip 0.27 → 0.50 |
+| bots drift back into formation (max 0.9 m/s) | none | lag added up | stop from walk 0.37 → 0.28 s |
+| `ai.holdForLeader` | 0.5 → 3 s, only when you were knocked off | bots dropped her when you were bumped | tested |
+| bots back out of a lane while you wait | none | the front bot stood in the road | hits while waiting: 0 in 4 timings |
+| bots steady with you, and 0.25–0.6 s into an emergency | 60 % chance when wobbly (kept) | bots ignored your STEADY | tested |
+| `balance.fallTime` | 2.0 → 1.5 s | quicker retry | |
+
+Reviewed and left alone: walk and sprint speed, acceleration (0.35 s to full speed), reaction delay for starting off (0.22 s), sprint grip drain, stabilise strength.
+Bots also "daydream" now and then (an extra 0.14 s for about a second) so they stay human.
+
+### Difficulty
+
+| Setting | Easy | Normal | Hard |
+|---|---|---|---|
+| Traffic speed | 0.72 (same) | 1 (same) | 1.3 (same) |
+| Catch window × 1.6 s | 1.35 → **1.5** | 1 → **1.1** | 0.72 → **0.75** |
+| Grip drain | 1 → **0.75** | 1 (same) | 1 → **1.25** |
+| Sliding speed | 1 → **0.75** | 1 → **1.35** | 1 → **1.6** |
+| Surprise strength | 1 → **0.7** | 1 → **1.1** | 1 → **1.25** |
+| Thrown out at | 60° → **72°** | 60° (same) | 60° → **55°** |
+
+Reason: the modes hardly differed. Drops per 100 m of Endless, 40 runs each (small samples: read the order, not the second decimal):
+
+| Simulated player (Duo) | Easy | Normal | Hard |
+|---|---|---|---|
+| Average, before | 0.16 | 0.16 | 0.21 |
+| Average, after | 0.08 | 0.09 | 0.20 |
+| Clumsy, before | 0.36 | 0.35 | 0.57 |
+| Clumsy, after | 0.22 | 0.31 | 0.42 |
+
+Normal keeps its near-disasters (clumsy player: 67 → 75 emergencies, 55 → 51 caught) while drops fall. The careful autopilot finishes the story with
+0 drops on all three, and all four sloppy-play tests still drop her.
+
+### Endless fairness
+- **Crossings.** Both lanes now share one repeating pattern, so a safe gap always comes round. Longest wait anywhere: 122 s → under 9 s. Before, 21 of 423 sampled roads on Hard never had one.
+- **Milk spills** are never followed straight away by the truck, balls, doors or a road: the rear carriers had no footing exactly when timing mattered.
+- Surprises never start while the chair is on a road.
+- The ramp itself (more and faster obstacles over 25 chunks) is unchanged.

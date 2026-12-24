@@ -28,7 +28,25 @@ export type Sfx =
   | 'snore'
   | 'smack'
   | 'achievement'
-  | 'click';
+  | 'click'
+  | 'gripWarn'
+  | 'heartbeat'
+  | 'catch'
+  | 'horn_car'
+  | 'horn_lorry'
+  | 'horn_bike'
+  | 'milestone'
+  | 'step';
+
+export const SOUND_RULES: Partial<Record<Sfx, { gap: number; group?: string }>> = {
+  thud: { gap: 0.12 },
+  horn_car: { gap: 0.8, group: 'horn' },
+  horn_lorry: { gap: 0.8, group: 'horn' },
+  horn_bike: { gap: 0.6, group: 'horn' },
+};
+
+/** Scale impact volume from a gentle brush (0.25) up to a hard collision (1.0). */
+export const impactGain = (speed: number): number => Math.min(1, Math.max(0.25, speed / 5));
 
 export class AudioManager {
   private ctx: AudioContext | null = null;
@@ -39,7 +57,13 @@ export class AudioManager {
   private musicStep = 0;
   private nextNote = 0;
   private lastCreak = 0;
+  private lastPlayed = new Map<string, number>();
+  private playScale = 1;
   private adMuted = false;
+  private ducked = false;
+  private paused = false;
+  private sleeping = false;
+  played: Partial<Record<Sfx, number>> = {};
   musicOn = true;
 
   constructor(public volumes: Volumes) {}
@@ -67,7 +91,7 @@ export class AudioManager {
         this.applyVolumes();
         this.startMusic();
       }
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (!this.sleeping && this.ctx.state === 'suspended') void this.ctx.resume();
     } catch {
       this.ctx = null; // audio unavailable — the game still works silently
     }
@@ -83,13 +107,37 @@ export class AudioManager {
     this.applyVolumes();
   }
 
+  /** Drop the music while Grandma is slipping, so the danger and the catch are easy to hear. */
+  duck(on: boolean): void {
+    if (on === this.ducked) return;
+    this.ducked = on;
+    this.applyVolumes();
+  }
+
+  /** Quieten music and mute voice while paused. */
+  setPaused(on: boolean): void {
+    if (on === this.paused) return;
+    this.paused = on;
+    this.applyVolumes();
+  }
+
+  /** Suspend/resume audio while the browser tab is hidden. */
+  sleep(on: boolean): void {
+    if (on === this.sleeping) return;
+    this.sleeping = on;
+    const c = this.ctx;
+    if (!c) return;
+    if (on) void c.suspend?.();
+    else if (c.state === 'suspended') void c.resume?.();
+  }
+
   private applyVolumes(): void {
     if (!this.ctx) return;
     const v = this.volumes;
     this.master.gain.value = v.muted || this.adMuted ? 0 : v.master;
-    this.bus.music.gain.value = v.music * 0.35;
+    this.bus.music.gain.value = v.music * 0.35 * (this.ducked || this.paused ? 0.3 : 1);
     this.bus.sfx.gain.value = v.sfx;
-    this.bus.voice.gain.value = v.voice;
+    this.bus.voice.gain.value = this.paused ? 0 : v.voice;
   }
 
   // ── primitives ──
@@ -102,7 +150,7 @@ export class AudioManager {
     o.type = opts.type ?? 'sine';
     o.frequency.setValueAtTime(freq, t0);
     if (opts.slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, opts.slide), t0 + dur);
-    const peak = opts.gain ?? 0.3;
+    const peak = Math.max(0.0001, (opts.gain ?? 0.3) * this.playScale);
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.exponentialRampToValueAtTime(peak, t0 + (opts.attack ?? 0.01));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
@@ -122,18 +170,64 @@ export class AudioManager {
     f.frequency.value = opts.freq ?? 1000;
     f.Q.value = opts.q ?? 1;
     const g = c.createGain();
-    g.gain.setValueAtTime(opts.gain ?? 0.3, t0);
+    g.gain.setValueAtTime(Math.max(0.0001, (opts.gain ?? 0.3) * this.playScale), t0);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     src.connect(f).connect(g).connect(this.bus[opts.bus ?? 'sfx']);
     src.start(t0, Math.random() * 0.5);
     src.stop(t0 + dur + 0.02);
   }
 
-  play(name: Sfx): void {
-    if (!this.ctx) return;
+  play(name: Sfx, opts: { gain?: number } = {}): void {
+    if (!this.ctx || this.sleeping) return;
+    const rule = SOUND_RULES[name];
+    if (rule) {
+      const key = rule.group ?? name;
+      const now = this.ctx.currentTime;
+      const prev = this.lastPlayed.get(key) ?? -Infinity;
+      if (now - prev < rule.gap) return;
+      this.lastPlayed.set(key, now);
+    }
+    this.played[name] = (this.played[name] ?? 0) + 1;
+    this.playScale = Math.max(0, Math.min(1, opts.gain ?? 1));
+    try {
+      this.playSound(name);
+    } finally {
+      this.playScale = 1;
+    }
+  }
+
+  private playSound(name: Sfx): void {
     switch (name) {
       case 'click':
         this.tone(900, 0.05, { type: 'square', gain: 0.08 });
+        break;
+      case 'gripWarn': // two dry squeaks: a hand sliding on leather
+        this.tone(620, 0.09, { type: 'triangle', gain: 0.2, slide: 480 });
+        this.tone(620, 0.09, { type: 'triangle', gain: 0.2, slide: 440, delay: 0.14 });
+        break;
+      case 'heartbeat':
+        this.tone(78, 0.12, { gain: 0.6, slide: 50 });
+        this.tone(70, 0.12, { gain: 0.45, slide: 45, delay: 0.16 });
+        break;
+      case 'catch':
+        this.noise(0.22, { freq: 500, gain: 0.4, type: 'lowpass' });
+        [392, 523, 784].forEach((f, i) => this.tone(f, 0.16, { type: 'triangle', gain: 0.2, delay: 0.05 + i * 0.07 }));
+        break;
+      case 'horn_car':
+        [392, 494].forEach((f) => this.tone(f, 0.3, { type: 'square', gain: 0.07 }));
+        break;
+      case 'horn_lorry':
+        [147, 185].forEach((f) => this.tone(f, 0.55, { type: 'sawtooth', gain: 0.1, attack: 0.03 }));
+        break;
+      case 'horn_bike':
+        [0, 0.14].forEach((d) => this.tone(784, 0.09, { type: 'square', gain: 0.07, delay: d }));
+        break;
+      case 'milestone':
+        [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.16, { type: 'triangle', gain: 0.2, delay: i * 0.07 }));
+        break;
+      case 'step': // a lesson done
+        this.tone(660, 0.1, { type: 'triangle', gain: 0.2 });
+        this.tone(990, 0.16, { type: 'triangle', gain: 0.2, delay: 0.09 });
         break;
       case 'grab':
         this.tone(320, 0.09, { type: 'triangle', gain: 0.25, slide: 520 });

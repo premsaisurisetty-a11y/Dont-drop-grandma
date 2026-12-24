@@ -6,6 +6,7 @@ cookies follow the chunks, 3 drops end the run, NEW RUN gives a fresh map, switc
 """
 import http.server, socketserver, threading, functools, sys, os, time
 from playwright.sync_api import sync_playwright
+from returning import RETURNING, pick  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
 
 ROOT = os.path.join(os.path.dirname(__file__), '..', '..', 'dist')
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -34,19 +35,20 @@ STATE = """() => { const d = window.__ddg, s = d.sim, r = d.renderer;
   return { course: s.course, seed: s.seed, phase: s.phase, dist: Math.floor(s.distance), drops: s.drops, runOver: s.runOver,
            chunks: [...s.chunks.keys()], chunkMeshes: r.chunkGroups.size, movers: s.movers.length, moverMeshes: r.movers.size,
            cookies: s.cookies.length, cookieMeshes: r.cookies.size, endlessClass: document.body.classList.contains('endless'),
-           hud: document.getElementById('distance').textContent, lives: document.getElementById('lives').textContent } }"""
+           hud: document.getElementById('distance').textContent, lives: document.getElementById('lives').getAttribute('aria-label') } }"""
 
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path='/usr/bin/google-chrome', headless=True,
                                 args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
     ctx = browser.new_context(viewport={'width': 1280, 'height': 720})
+    ctx.add_init_script(RETURNING)
     page = ctx.new_page()
     page.on('console', lambda m: m.type == 'error' and errors.append(m.text))
     page.on('pageerror', lambda e: errors.append(str(e)))
 
     page.goto(f'http://127.0.0.1:{PORT}/index.html')
     page.wait_for_function('window.__ddg !== undefined', timeout=30000)
-    page.select_option('#route', 'endless')
+    pick(page, 'route', 'endless')
     page.wait_for_timeout(500)
     shot(page, 'e01_title_endless')
     s = page.evaluate(STATE); print('picked endless:', s)
@@ -72,7 +74,7 @@ with sync_playwright() as p:
     check(maxChunks <= 5, 'only a few chunks loaded at once')
     check(min(s['chunks']) > 0, 'old chunks unloaded')
     check(mismatch <= 2, f'meshes follow streamed content (mismatched samples: {mismatch})')
-    check(s['hud'].endswith(' m') and s['lives'].startswith('❤'), 'distance + lives in the HUD')
+    check(s['hud'].endswith(' m') and s['lives'].endswith('lives left'), 'distance + lives in the HUD')
 
     # ── three drops → run over → new run ──
     page.goto(f'http://127.0.0.1:{PORT}/index.html')
@@ -98,7 +100,7 @@ with sync_playwright() as p:
     # ── back to the story route ──
     page.keyboard.press('Escape'); page.wait_for_timeout(300)
     page.click('#btn-pause-menu'); page.wait_for_timeout(500)
-    page.select_option('#route', 'story'); page.wait_for_timeout(500)
+    pick(page, 'route', 'story'); page.wait_for_timeout(500)
     s = page.evaluate(STATE); print('story again:', s)
     check(s['course'] == 'story' and not s['endlessClass'] and s['chunkMeshes'] == 0, 'switch back to Road to Bingo')
     shot(page, 'e08_story_again')

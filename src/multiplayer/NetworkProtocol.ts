@@ -1,5 +1,6 @@
 import type { PlayerInput } from '../core/types';
 import type { Difficulty } from '../config/difficulty';
+import type { DropInfo } from '../sim/DropCause';
 
 /**
  * Wire protocol. JSON for now (easy to debug in DevTools); every message is small and
@@ -7,7 +8,7 @@ import type { Difficulty } from '../config/difficulty';
  *
  * Channels: 'reliable' for lobby/control/events, 'unreliable' for inputs and snapshots.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3; // 3: drop causes, surprise phase/direction, near misses, milestones
 
 export interface LobbySlot {
   kind: 'human' | 'ai';
@@ -72,5 +73,7 @@ export interface Snapshot {
   dr: number; // drops
   tt: number; // tantrum timer
   su: number; // surprise kind index or -1
+  sx?: number[]; // surprise: acting(0/1) direction(-1/1) seconds left
+  ld?: DropInfo; // why Grandma was dropped (while she is down, so late joiners see it too)
   cs: number; // chair speed
 }

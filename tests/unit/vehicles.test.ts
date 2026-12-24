@@ -10,7 +10,6 @@ import {
   VEHICLE_PALETTE,
   VehicleAnimator,
   WHEEL_RADIUS,
-  laneYaw,
   makeContactShadow,
   vehiclePaint,
   type VehicleModel,
@@ -158,16 +157,12 @@ describe('vehicle paint palette', () => {
   });
 });
 
-describe('orientation (both directions, crossings and Main Road lanes)', () => {
+describe('orientation (both directions)', () => {
   it('the model nose points along the travel direction', () => {
     const nose = new THREE.Vector3();
     for (const d of allTraffic()) {
       const pose = moverPose(d, 3.3);
       const q = new THREE.Quaternion(pose.q.x, pose.q.y, pose.q.z, pose.q.w);
-      if (d.motion.type === 'lane') {
-        if (pose.p.y < -1) continue; // parked out of sight
-        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), laneYaw(d.motion.zStart, d.motion.zEnd));
-      }
       nose.set(1, 0, 0).applyQuaternion(q);
       const v = new THREE.Vector3(pose.v.x, pose.v.y, pose.v.z);
       expect(nose.dot(v.normalize()), d.name).toBeGreaterThan(0.99);

@@ -3,12 +3,16 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #game { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
 #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 28px; font-weight: 900; color: #8a4fc9; }
 
-#hud { position: fixed; inset: 0; pointer-events: none; color: #2b1840; }
+#hud { position: fixed; inset: 0; z-index: 1; pointer-events: none; color: #2b1840; } /* above #touch, so its few buttons can be tapped */
 .panel { background: rgba(255, 255, 255, 0.82); border: 3px solid #2b1840; border-radius: 16px; box-shadow: 0 4px 0 #2b1840; padding: 8px 12px; }
 .label { font-size: 11px; font-weight: 900; letter-spacing: 1px; }
 
-#rage { position: absolute; top: 14px; left: 14px; display: flex; gap: 10px; align-items: center; }
-#rage-face { font-size: 32px; }
+#rage { position: absolute; top: 14px; left: 14px; display: flex; gap: 8px; align-items: center; }
+/* a window onto the game canvas: the renderer draws Grandma's face live behind it (emoji when it can't) */
+#rage-face { width: 72px; height: 72px; border: 3px solid #2b1840; border-radius: 8px; background: #fff3dc; display: grid; place-items: center; font-size: 40px; transition: border-color 0.2s, box-shadow 0.2s; }
+#rage-face.live { background: transparent; }
+#rage-face.live #rage-emoji { display: none; }
+#rage-face.alarm { border-color: #ff3b30; box-shadow: 0 0 0 4px rgba(255, 59, 48, 0.35); }
 #rage .col { display: flex; flex-direction: column; gap: 4px; }
 #rage .bar { width: 170px; height: 16px; border: 2px solid #2b1840; border-radius: 10px; overflow: hidden; background: #eee; }
 #rage-fill { height: 100%; width: 0; transition: width 0.2s, background 0.3s; }
@@ -36,6 +40,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 .grip .name { width: 64px; }
 .grip .bar { width: 90px; height: 10px; border: 2px solid #2b1840; border-radius: 6px; overflow: hidden; background: #eee; }
 .grip .fill { height: 100%; background: #3cbf5a; }
+.grip .warn { width: 14px; font-weight: 900; color: #d7261e; visibility: hidden; }
+.grip.mid .fill { background: #ff9f0a; }
+.grip.low .fill { background: #e0261c; }
+.grip.low .warn { visibility: visible; }
+.grip.low .bar { border-color: #e0261c; animation: shake 0.3s infinite; }
+.grip.me { font-size: 13px; }
 
 #prompt { position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%) scale(0.9); max-width: min(92vw, 36rem); width: max-content; padding: 10px 18px; font-size: 20px; font-weight: 800; text-align: center; background: #2b1840; color: #fff; border-radius: 14px; opacity: 0; transition: opacity 0.2s, transform 0.2s; }
 #prompt.visible { opacity: 1; transform: translateX(-50%) scale(1); }
@@ -43,13 +53,39 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 .difficulty-picker { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 800; }
 .difficulty-picker select { border: 2px solid #2b1840; border-radius: 9px; padding: 4px 10px; font: inherit; color: inherit; background: #fff8e9; }
 #controls-hint { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 12px; font-weight: 700; color: rgba(43, 24, 64, 0.7); white-space: nowrap; }
-#prompt.visible[data-lesson]:not([data-lesson='']) ~ #controls-hint { visibility: hidden; }
-#hud:has(#prompt[data-lesson='steady'], #prompt[data-lesson='truck']) .balance-panel { outline: 3px solid #ffd34d; }
+#hud.teaching #controls-hint { visibility: hidden; }
+#hud:has(#prompt[data-lesson='steady']) .balance-panel { outline: 3px solid #ffd34d; }
 #hud:has(#prompt[data-lesson='grab']) ~ #touch #t-grab,
-#hud:has(#prompt[data-lesson='steady'], #prompt[data-lesson='truck']) ~ #touch #t-steady { outline: 4px solid #ffd34d; outline-offset: 2px; }
+#hud:has(#prompt:is([data-lesson='steady'], [data-lesson='tilt'], [data-lesson='lowGrip'], [data-lesson='emergency'])) ~ #touch #t-steady,
+#hud.emergency ~ #touch #t-steady { outline: 5px solid #ffd34d; outline-offset: 3px; background: #ffd34d; }
+#hud.emergency ~ #touch #t-steady { transform: scale(1.18); }
+#hud.emergency #speech { visibility: hidden; } /* the banner says it already */
+#prompt:is([data-lesson='lowGrip'], [data-lesson='tilt'], [data-lesson='emergency']) { background: #b3231b; }
 
-#emergency { position: absolute; top: 34%; left: 50%; transform: translate(-50%, -50%); text-align: center; display: none; }
-#emergency.visible { display: block; animation: pulse 0.3s infinite alternate; }
+/* tutorial progress + skip */
+#tutorial { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); display: none; gap: 12px; align-items: center; }
+#tutorial.visible { display: flex; }
+#tutorial-dots { display: flex; gap: 6px; }
+#tutorial-dots i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #2b1840; background: rgba(255, 255, 255, 0.85); }
+#tutorial-dots i.done { background: #4cd964; }
+#tutorial-dots i.now { background: #ffd34d; transform: scale(1.35); }
+#btn-skip-tutorial { pointer-events: auto; cursor: pointer; font: 800 13px inherit; font-family: inherit; min-height: 32px; padding: 4px 12px; border: 2px solid #2b1840; border-radius: 10px; background: #fff; color: #2b1840; }
+
+/* a vehicle is coming from this side */
+.traffic { position: absolute; top: 46%; display: none; align-items: center; gap: 8px; padding: 8px 14px; font-weight: 900; font-size: 22px; color: #fff; background: #d7261e; border: 3px solid #2b1840; }
+.traffic.visible { display: flex; }
+.traffic::before { font-size: 26px; line-height: 1; }
+#traffic-left { left: 0; border-left: 0; border-radius: 0 16px 16px 0; }
+#traffic-left::before { content: '❯❯'; }
+#traffic-right { right: 0; border-right: 0; border-radius: 16px 0 0 16px; flex-direction: row-reverse; }
+#traffic-right::before { content: '❮❮'; }
+.traffic.now { background: #ff8a00; }
+
+#emergency { position: absolute; top: 27%; left: 50%; transform: translate(-50%, -50%); text-align: center; display: none; }
+#emergency.visible { display: block; animation: pulse 0.45s infinite alternate; }
+#emergency .needs { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
+#emergency .needs span { padding: 4px 10px; border: 2px solid #2b1840; border-radius: 10px; background: #fff; font-weight: 900; font-size: 15px; }
+#emergency .needs span.ok { background: #bff5c6; }
 #emergency .title { font-size: 38px; font-weight: 900; color: #ff3b30; -webkit-text-stroke: 2px #2b1840; text-shadow: 0 4px 0 #2b1840; }
 #emergency .bar { margin: 8px auto 0; width: 300px; height: 16px; border: 3px solid #2b1840; border-radius: 10px; background: #fff; overflow: hidden; }
 #emergency-bar { height: 100%; background: #ff3b30; }
@@ -61,7 +97,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #speech::after { content: ''; position: absolute; bottom: -12px; left: 50%; margin-left: -8px; border: 8px solid transparent; border-top-color: #2b1840; }
 #speech.visible { opacity: 1; }
 
-.screen { position: fixed; inset: 0; display: none; place-items: center; background: rgba(43, 24, 64, 0.45); backdrop-filter: blur(3px); }
+.screen { position: fixed; inset: 0; z-index: 2; display: none; place-items: center; background: rgba(43, 24, 64, 0.45); backdrop-filter: blur(3px); }
 .screen.visible { display: grid; }
 .card { background: #fff7ec; border: 4px solid #2b1840; border-radius: 24px; box-shadow: 0 8px 0 #2b1840; padding: 28px 36px; text-align: center; display: flex; flex-direction: column; gap: 12px; align-items: center; min-width: 340px; max-width: 92vw; }
 .logo { font-size: 54px; line-height: 0.95; font-weight: 900; color: #ffd34d; -webkit-text-stroke: 3px #2b1840; text-shadow: 0 6px 0 #2b1840; transform: rotate(-3deg); }
@@ -75,6 +111,11 @@ kbd { display: inline-block; min-width: 22px; padding: 2px 6px; margin-right: 2p
 .btn:active { transform: translateY(3px); box-shadow: 0 1px 0 #2b1840; }
 .btn.big { font-size: 22px; padding: 12px 32px; background: #ffd34d; }
 .btn small { font-size: 12px; opacity: 0.7; }
+#fail-why { display: flex; flex-direction: column; gap: 4px; max-width: 400px; padding: 10px 16px; border: 3px solid #2b1840; border-radius: 14px; background: #fff; }
+#fail-cause { font-size: 20px; }
+#fail-detail { font-size: 15px; }
+#fail-tip { font-size: 14px; font-weight: 800; color: #6a35a5; }
+#btn-playtest { display: none; }
 .headline { font-size: 30px; font-weight: 900; color: #ff5e8a; -webkit-text-stroke: 1.5px #2b1840; }
 .fail-emoji { font-size: 56px; animation: spin 1s infinite linear; }
 .stars { font-size: 48px; color: #ffc300; -webkit-text-stroke: 2px #2b1840; letter-spacing: 6px; }
@@ -92,12 +133,14 @@ kbd { display: inline-block; min-width: 22px; padding: 2px 6px; margin-right: 2p
 .progress-cp { position: absolute; top: -6px; width: 6px; height: 20px; margin-left: -3px; background: #ff5e5e; border: 2px solid #2b1840; border-radius: 3px; }
 .progress-cp.done { background: #4cd964; }
 .icon-btn { pointer-events: auto; cursor: pointer; width: 44px; height: 44px; border-radius: 50%; border: 3px solid #2b1840; background: #fff; box-shadow: 0 3px 0 #2b1840; font-size: 20px; }
-#surprise { position: absolute; top: 108px; left: 50%; transform: translateX(-50%); font-weight: 900; font-size: 16px; background: #fff3b0; display: none; white-space: nowrap; animation: pulse2 0.35s infinite alternate; }
+#surprise { position: absolute; top: 108px; left: 50%; transform: translateX(-50%); font-weight: 900; font-size: 16px; background: #fff3b0; display: none; white-space: nowrap; text-align: center; animation: pulse2 0.45s infinite alternate; }
+#surprise .bar { height: 7px; margin-top: 4px; border-radius: 4px; background: rgba(43, 24, 64, 0.2); overflow: hidden; }
+#surprise-bar { height: 100%; background: #ff8a00; }
+#surprise.act { background: #ffc9a3; }
 #surprise.visible { display: block; }
-#emergency .sub { font-weight: 900; color: #2b1840; margin-top: 2px; }
 #tantrum-banner { position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%) rotate(-4deg); font-size: 46px; font-weight: 900; color: #ff3b30; -webkit-text-stroke: 2px #2b1840; text-shadow: 0 5px 0 #2b1840; display: none; }
 #tantrum-banner.visible { display: block; animation: wobble 0.2s infinite alternate; }
-#achieve-toast { position: absolute; left: 14px; bottom: 60px; display: flex; gap: 10px; align-items: center; padding: 10px 16px; background: #2b1840; color: #fff; border-radius: 14px; border: 3px solid #ffd34d; transform: translateX(-130%); transition: transform 0.35s cubic-bezier(.3,1.4,.6,1); }
+#achieve-toast { position: absolute; left: 14px; bottom: 60px; display: flex; gap: 10px; align-items: center; padding: 10px 16px; background: #2b1840; color: #fff; border-radius: 14px; border: 3px solid #ffd34d; transform: translateX(calc(-100% - 40px)); transition: transform 0.35s cubic-bezier(.3,1.4,.6,1); }
 #achieve-toast.visible { transform: translateX(0); }
 #achieve-toast .ic { font-size: 30px; }
 #achieve-toast small { display: block; font-size: 10px; color: #ffd34d; letter-spacing: 1px; }
@@ -135,32 +178,73 @@ body.touch #touch.visible #stick-base.active { opacity: 1; }
 .tbtn.big { width: 96px; height: 96px; background: #ffd34d; font-size: 16px; }
 .tbtn.small { width: 60px; height: 60px; justify-self: end; }
 .tbtn.down { transform: translateY(3px); box-shadow: 0 1px 0 #2b1840; background: #8a4fc9; color: #fff; }
-#t-run.down, #t-run:active { background: #ff8a00; }
-.touch-pause { position: absolute; top: 14px; left: 50%; margin-left: 150px; }
-@media (max-width: 760px), (max-height: 520px) {
+#t-run.on { background: #ff8a00; color: #2b1840; }
+.tbtn small { display: block; font-size: 10px; opacity: 0.75; }
+.tbtn.letgo { background: rgba(255,255,255,0.6); }
+.touch-pause { position: absolute; top: 14px; right: 224px; }
+@media (max-width: 820px), (max-height: 520px) {
   .panel { padding: 5px 8px; border-width: 2px; border-radius: 12px; }
-  #rage .bar { width: 90px; }
-  #rage-face { font-size: 22px; }
-  #top-center { min-width: 170px; top: 8px; }
+  #rage { top: 8px; left: 8px; gap: 5px; }
+  #rage-face { width: 54px; height: 54px; font-size: 28px; border-width: 2px; }
+  #rage .bar { width: 84px; height: 12px; }
+  #top-center { min-width: 0; top: 8px; }
+  .top-row { gap: 10px; white-space: nowrap; }
   #timer { font-size: 18px; }
+  #distance { font-size: 18px; }
+  #lives, #cookie-count { font-size: 14px; }
   #balance { width: 72px; height: 72px; }
   #balance .ring { inset: 26px; }
   .grip .name { display: none; }
-  .grip .bar { width: 56px; }
-  #prompt { font-size: 15px; bottom: 130px; }
+  .grip .bar { width: 50px; }
+  #prompt { font-size: 16px; padding: 8px 14px; }
   .logo { font-size: 38px; } .logo span { font-size: 50px; }
-  .touch-pause { left: auto; right: auto; top: 8px; margin: 0 0 0 0; left: calc(50% + 100px); width: 38px; height: 38px; font-size: 16px; }
+  .touch-pause { left: auto; right: 116px; top: 8px; margin: 0; width: 44px; height: 44px; font-size: 16px; }
   #right-col { top: 8px; right: 8px; gap: 6px; }
-  #rage { top: 8px; left: 8px; }
   .label { font-size: 9px; }
   #surprise { top: 70px; font-size: 13px; }
-  .tbtn { width: 64px; height: 64px; font-size: 11px; }
-  .tbtn.big { width: 80px; height: 80px; font-size: 14px; }
-  .tbtn.small { width: 52px; height: 52px; }
+  .tbtn { width: 66px; height: 66px; font-size: 12px; }
+  .tbtn.big { width: 78px; height: 78px; font-size: 14px; }
+  .tbtn.small { width: 56px; height: 56px; }
   .card { padding: 16px 20px; gap: 8px; min-width: 0; }
   .howto { font-size: 12px; }
   #emergency .title, #tantrum-banner { font-size: 28px; }
+  #emergency .bar { width: 220px; }
+  #emergency .needs span { font-size: 13px; }
   #toast { font-size: 24px; }
+  .traffic { font-size: 16px; padding: 6px 9px; }
+  #btn-skip-tutorial { min-height: 40px; }
+  #btn-skip-tutorial kbd { display: none; }
+}
+/* phones held upright: meters down the left, balance down the right, words above the thumbs */
+@media (max-width: 820px) and (orientation: portrait) {
+  #top-center { left: 8px; top: 70px; transform: none; text-align: left; max-width: calc(100vw - 134px); }
+  .top-row, .under-row { flex-wrap: wrap; justify-content: flex-start; row-gap: 0; }
+  #progress { width: 150px; }
+  #surprise.visible ~ #speech { visibility: hidden; } /* the warning says it, and there's no room for both */
+  #speech { font-size: 15px; max-width: 200px; }
+  #surprise { top: 212px; width: max-content; max-width: calc(100vw - 16px); white-space: normal; }
+  #emergency { top: max(41%, 296px); width: min(92vw, 360px); }
+  #toast { top: 26%; width: 92vw; white-space: normal; text-align: center; }
+  .traffic { top: 40%; }
+  body.touch #prompt { bottom: 212px; }
+  body.touch #tutorial { bottom: 278px; }
+  #net-badge { bottom: 262px; }
+}
+@media (max-width: 379px) and (orientation: portrait) {
+  #rage .col { display: none; } /* the face says it; the meter needs the room */
+  #rage-face { width: 58px; height: 58px; }
+  #top-center { top: 74px; padding: 4px 7px; }
+  .top-row { gap: 6px; }
+  #timer, #distance { font-size: 15px; }
+  #lives, #cookie-count { font-size: 12px; }
+  #room-name { display: none; }
+  .grip .bar { width: 38px; }
+  #right-col { top: 6px; right: 6px; }
+}
+@media (max-width: 820px) and (orientation: portrait) and (max-height: 600px) {
+  #balance { width: 58px; height: 58px; } #balance .ring { inset: 20px; } #balance-dot { width: 14px; height: 14px; margin: -7px; }
+  body.touch #prompt { bottom: 190px; font-size: 14px; }
+  body.touch #tutorial { bottom: 238px; }
 }
 @keyframes pulse2 { from { transform: translateX(-50%) scale(1); } to { transform: translateX(-50%) scale(1.05); } }
 @keyframes wobble { from { transform: translate(-50%, -50%) rotate(-5deg) scale(1); } to { transform: translate(-50%, -50%) rotate(4deg) scale(1.08); } }
@@ -168,12 +252,31 @@ body.touch #touch.visible #stick-base.active { opacity: 1; }
 /* phones: the mute button lives in the pause menu (sliders) instead */
 body.touch #btn-mute { display: none; }
 @media (max-height: 520px) {
-  body.touch #prompt { bottom: 18px; max-width: min(47vw, 26rem); padding: 8px 12px; }
+  body.touch #prompt { bottom: 14px; max-width: min(44vw, 26rem); padding: 8px 12px; }
+  body.touch #tutorial { bottom: 76px; }
+  .touch-pause { right: 104px; }
+  #emergency { top: 40%; }
+  .card { max-height: 98vh; }
+  .fail-emoji { display: none; }
   body.touch #grips .grip .bar { width: 44px; height: 8px; }
   body.touch #balance { width: 60px; height: 60px; }
   body.touch #balance .ring { inset: 21px; }
   body.touch #balance-dot { width: 14px; height: 14px; margin: -7px; }
   .logo { font-size: 30px; } .logo span { font-size: 40px; }
+}
+
+/* the shortest phones on their side: the face stands in for the rage meter, grips go two by two */
+@media (max-width: 660px) and (max-height: 520px) {
+  #rage .col { display: none; }
+  #top-center { left: 43%; }
+  #grips { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 6px; }
+  body.touch #grips .grip .bar { width: 22px; }
+  .grip .warn { width: 8px; }
+  #right-col .label { display: none; }
+  #surprise { left: 43%; }
+  #emergency { left: 41%; }
+  #emergency .bar { width: 170px; }
+  #emergency .title { font-size: 22px; }
 }
 
 /* ── Phase 4: online lobby ── */
@@ -213,3 +316,15 @@ body.endless #progress { display: none; }
   background: #2b1d3a; color: #fff; font: 14px/1.3 system-ui, sans-serif; box-shadow: 0 6px 18px rgba(0,0,0,.3);
 }
 #error-toast button { border: 0; border-radius: 8px; padding: 6px 12px; background: #ffcf2e; color: #2b1d3a; font-weight: 700; cursor: pointer; }
+
+/* ── Endless: best distance ── */
+#best { display: none; font-size: 11px; font-weight: 900; letter-spacing: 0.5px; color: #6a35a5; }
+body.endless #best { display: inline; }
+#best.beaten { color: #c25700; }
+.under-row { display: flex; gap: 10px; justify-content: center; align-items: baseline; }
+
+/* people who ask their device for less motion get the same cues, standing still */
+@media (prefers-reduced-motion: reduce) {
+  #hud *, .fail-emoji, .new-best { animation: none !important; }
+  #toast, #prompt, #achieve-toast { transition-duration: 0.01s; }
+}

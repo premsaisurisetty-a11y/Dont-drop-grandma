@@ -29,10 +29,7 @@ export type MoverMotion =
   | { type: 'sweepX'; z: number; y: number; amp: number; omega: number; phase?: number }
   | { type: 'traffic'; z: number; y: number; length: number; speed: number; direction: -1 | 1; phase: number }
   | { type: 'door'; z: number; y: number; side: -1 | 1; closedX: number; openX: number; period: number; phase?: number }
-  | { type: 'pendulum'; pivot: [number, number, number]; length: number; amp: number; omega: number }
-  /** drives along the road (Z) from zStart to zEnd, then waits hidden underground; loop = visible + hidden metres */
-  /** sink: metres at each end where it drives down into / up out of an underpass */
-  | { type: 'lane'; x: number; y: number; zStart: number; zEnd: number; speed: number; loop: number; phase: number; sink: number };
+  | { type: 'pendulum'; pivot: [number, number, number]; length: number; amp: number; omega: number };
 
 export interface MoverDef {
   name: string;

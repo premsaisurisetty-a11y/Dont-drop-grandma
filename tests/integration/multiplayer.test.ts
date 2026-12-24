@@ -225,3 +225,59 @@ describe('multiplayer (host-authoritative over an in-memory transport)', () => {
     void keys;
   }, 60_000);
 });
+
+describe('new gameplay feedback reaches every player', () => {
+  async function pair() {
+    const hub = new MemoryHub();
+    const A = await makePeer(hub);
+    const B = await makePeer(hub);
+    await B.mm.joinRoom(await A.mm.hostRoom());
+    hub.flush();
+    B.mm.setReady(true);
+    hub.flush();
+    A.mm.startGame();
+    hub.flush();
+    return { hub, A, B };
+  }
+
+  it('the client is told the same drop cause as the host, by event and by snapshot', async () => {
+    const { hub, A, B } = await pair();
+    for (let f = 0; f < 60; f++) frame(hub, [A, B], () => ({}));
+    const seen: unknown[] = [];
+    B.sim.events.on('failed', ({ drop }) => seen.push(drop));
+    A.sim.players[1]!.grip = -1; // the guest's hand slips
+    frame(hub, [A, B], () => ({}));
+    A.sim.chair.applyTorqueImpulse({ x: 0, y: 0, z: 800 }, true);
+    for (let f = 0; f < 240 && A.sim.phase !== 'failed'; f++) frame(hub, [A, B], () => ({}));
+    for (let f = 0; f < 6; f++) frame(hub, [A, B], () => ({}));
+    expect(A.sim.lastDrop).toMatchObject({ cause: 'lostGrip', playerId: 1 });
+    expect(seen).toEqual([A.sim.lastDrop]);
+    expect(B.sim.lastDrop).toEqual(A.sim.lastDrop);
+    const late = await Simulation.create({ aiTeammates: 1 }); // someone who joined after she fell
+    late.remote = true;
+    const s = takeSnapshot(A.sim);
+    applySnapshots(late, s, s);
+    expect(late.lastDrop).toEqual(A.sim.lastDrop);
+  });
+
+  it('surprises carry their warning, side and time left; milestones and near misses are relayed', async () => {
+    const { hub, A, B } = await pair();
+    A.sim.surprises.current = { kind: 'shift', phase: 'warn', timer: 0.8, dir: -1 };
+    for (let f = 0; f < 14; f++) frame(hub, [A, B], () => ({}));
+    expect(B.sim.surprises.current).toMatchObject({ kind: 'shift', phase: 'warn', dir: -1 });
+    const got: string[] = [];
+    B.sim.events.on('milestone', ({ distance }) => got.push(`m${distance}`));
+    B.sim.events.on('nearMiss', ({ what }) => got.push(what));
+    A.sim.events.emit('milestone', { distance: 250 });
+    A.sim.events.emit('nearMiss', { what: 'lorry' });
+    hub.flush();
+    expect(got).toEqual(['m250', 'lorry']);
+  });
+
+  it('online games never run the tutorial or its hand-made chunks', async () => {
+    const { A, B } = await pair();
+    expect(A.sim.tutorial).toBeNull();
+    B.sim.beginTutorial(); // a mirroring client must ignore it
+    expect(B.sim.tutorial).toBeNull();
+  });
+});

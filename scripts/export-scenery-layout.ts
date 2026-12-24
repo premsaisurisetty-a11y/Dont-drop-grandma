@@ -14,7 +14,7 @@ const chunks = [];
 for (let i = 1; i <= 14; i++) {
   const c = generateChunk(SEED, i);
   const plan = chunkScenery(SEED, c);
-  chunks.push({ index: i, theme: c.theme.name, z0: c.z0, z1: c.z1, templates: c.templates, roads: c.roads.map((r) => r.z), mainRoads: c.mainRoads.map((m) => [m.zTop, m.zBottom]), boxes: boxes(c.boxes, plan.replaces), placements: plan.placements });
+  chunks.push({ index: i, theme: c.theme.name, z0: c.z0, z1: c.z1, templates: c.templates, roads: c.roads.map((r) => r.z), boxes: boxes(c.boxes, plan.replaces), placements: plan.placements });
 }
 const out = {
   story: { boxes: boxes(GRANDMA_HOUSE.boxes, story.replaces), roads: GRANDMA_HOUSE.roads.map((r) => r.z), placements: story.placements },

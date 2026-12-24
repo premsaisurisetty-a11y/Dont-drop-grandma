@@ -1,10 +1,9 @@
 import { emptyInput, type PlayerInput } from '../core/types';
-import { crossingGap, laneGap, moverPose } from '../maps/Movers';
+import { crossingGap, moverPose } from '../maps/Movers';
 import { NEIGHBORHOOD_ROADS, type Road } from '../maps/Neighborhood';
 import { TUNING as T } from '../config/tuning';
 import type { Simulation } from '../sim/Simulation';
 import type { PathPoint, WaitRule } from '../maps/Endless';
-import type { MoverDef } from '../maps/GrandmaHouse';
 
 /** Turn an endless-mode wait rule into a check against the live hazard clock. */
 function waitCheck(rule: WaitRule): (sim: Simulation) => boolean {
@@ -28,11 +27,6 @@ function waitCheck(rule: WaitRule): (sim: Simulation) => boolean {
       return (sim) => {
         const road = sim.level.roads.find((r) => r.name === rule.road);
         return !road || crossingGap(road, sim.moverTime, sim.trafficScale) >= T.traffic.crossingSeconds;
-      };
-    case 'lane':
-      return (sim) => {
-        const vehicles = rule.vehicles.map((n) => sim.mover(n)?.def).filter((d): d is MoverDef => !!d);
-        return laneGap(vehicles, rule.zLo, rule.zHi, sim.moverTime, sim.trafficScale) >= rule.need;
       };
   }
 }
@@ -165,7 +159,15 @@ export class Autopilot {
     inp.tick = sim.tick;
     if (sim.phase !== 'playing') return inp;
     if (!me.handle) {
-      inp.grip = me.regrabLock <= 0 && this.seq % 10 === 0; // tap E
+      // walk to the nearest free handle, then tap E
+      const p = me.body.translation();
+      const spots = T.chair.handles.filter((h) => sim.isHandleFree(h.id)).map((h) => sim.standSpot(h.id));
+      const spot = spots.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+      const d = spot ? Math.hypot(spot.x - p.x, spot.z - p.z) : 0;
+      if (spot && d > 0.8) {
+        inp.moveX = (spot.x - p.x) / d;
+        inp.moveZ = (spot.z - p.z) / d;
+      } else inp.grip = me.regrabLock <= 0 && this.seq % 10 === 0;
       return inp;
     }
     // when restarted at a checkpoint, skip waypoints behind us

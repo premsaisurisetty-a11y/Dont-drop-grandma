@@ -8,6 +8,7 @@ blocked; mobile; single-file build; multiplayer (the client sees the host's held
 """
 import functools, http.server, os, socketserver, sys, threading
 from playwright.sync_api import sync_playwright
+from returning import RETURNING, pick  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
 
 HERE = os.path.dirname(__file__)
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -68,7 +69,7 @@ FORCE = """() => { const s = window.__ddg.sim; if (s.__forced) return; s.__force
 def start(page, url, route=None, tap=False):
     page.goto(url)
     page.wait_for_function('window.__ddg !== undefined', timeout=60000)
-    if route: page.select_option('#route', route)
+    if route: pick(page, 'route', route)
     (page.tap if tap else page.click)('#btn-play')
     page.wait_for_function("window.__ddg.sim.phase === 'playing'", timeout=20000)
     page.wait_for_timeout(700)
@@ -79,6 +80,7 @@ with sync_playwright() as p:
                                       '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'])
     def page_for(**kw):
         pg = browser.new_page(**kw)
+        pg.add_init_script(RETURNING)
         pg.on('pageerror', lambda e: errors.append(str(e)))
         return pg
 
@@ -159,6 +161,7 @@ with sync_playwright() as p:
 
     print('# Multiplayer')
     ctx = browser.new_context(viewport={'width': 960, 'height': 540})
+    ctx.add_init_script(RETURNING)
     A, B = ctx.new_page(), ctx.new_page()
     for x in (A, B): x.on('pageerror', lambda e: errors.append(str(e)))
     A.goto('http://127.0.0.1:4187/index.html?net=local')

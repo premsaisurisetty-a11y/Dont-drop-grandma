@@ -7,10 +7,14 @@ const DIAGONAL: Record<HandleId, HandleId> = { FL: 'RR', RR: 'FL', FR: 'RL', RL:
 const ALL: HandleId[] = ['FR', 'FL', 'RR', 'RL'];
 
 /**
- * A helpful-but-human AI carrier. It copies the leader's movement with a reaction
- * delay (so it's sometimes a beat late — that's the comedy), jumps over low obstacles
- * it sees ahead, and sometimes helps stabilise. It produces a normal PlayerInput,
- * exactly like a remote player would.
+ * A helpful-but-human AI carrier. It copies the leader's movement with a reaction delay (so it's
+ * sometimes a beat late — that's the comedy) and produces a normal PlayerInput, exactly like a
+ * remote player would. What keeps it from fighting the player:
+ *   - it notices stops and reversals faster than starts (you feel those through the poles);
+ *   - it drifts back into place around the chair instead of letting its lag add up;
+ *   - it stops pushing when the leader is stuck, and waits when the leader is knocked off;
+ *   - it steadies when you steady, and always (a beat late) in an emergency.
+ * What keeps it funny: the delay, the odd daydream, and steadying only some of the time.
  */
 export class AIPlayerController {
   private leaderAttachedFor = 0;
@@ -18,11 +22,18 @@ export class AIPlayerController {
   private stabiliseRoll = 1;
   private rollTimer = 0;
   private seq = 0;
+  private stuckFor = 0;
+  private dreamIn: number;
+  private dreaming = 0;
+  private emergencyFor = 0;
+  private emergencyDelay = 0;
 
   constructor(
     private sim: Simulation,
     readonly player: SimPlayer,
-  ) {}
+  ) {
+    this.dreamIn = T.ai.dreamEvery * (0.6 + 0.4 * player.id);
+  }
 
   private targetHandle(): HandleId {
     const leader = this.sim.leader;
@@ -48,8 +59,33 @@ export class AIPlayerController {
     return ALL.find((h) => !taken.has(h)) ?? pref;
   }
 
+  /** The leader's intended velocity as this bot perceives it: late, but quick to notice braking. */
+  private perceived(dt: number): { x: number; z: number; steady: boolean } | null {
+    const A = T.ai;
+    const hist = this.sim.leader.velHistory;
+    const latest = hist[hist.length - 1];
+    if (!latest) return null;
+    this.dreamIn -= dt;
+    if (this.dreamIn <= 0) {
+      this.dreaming = A.dreamFor;
+      this.dreamIn = A.dreamEvery * (0.7 + 0.6 * this.sim.rng());
+    }
+    this.dreaming -= dt;
+    const extra = this.dreaming > 0 ? A.dreamDelay : 0;
+    const now = this.sim.realTime;
+    const at = (delay: number) => hist.find((v) => v.t >= now - delay) ?? latest;
+    const late = at(A.reactionDelay + extra);
+    const soon = at(A.brakeDelay + extra);
+    // slowing down, stopping or turning back?
+    const sp = Math.hypot(late.x, late.z);
+    const along = sp > 0.1 ? (soon.x * late.x + soon.z * late.z) / sp : sp;
+    const pick = along < sp - 0.6 ? soon : late;
+    return { x: pick.x, z: pick.z, steady: soon.steady };
+  }
+
   think(dt: number): PlayerInput {
     const sim = this.sim;
+    const A = T.ai;
     const me = this.player;
     const leader = sim.leader;
     const inp = emptyInput();
@@ -73,53 +109,119 @@ export class AIPlayerController {
       const dz = spot.z - pos.z;
       const d = Math.hypot(dx, dz);
       if (d > 0.3) {
-        inp.moveX = dx / d;
-        inp.moveZ = dz / d;
-        if (d < 1) {
-          inp.moveX *= d;
-          inp.moveZ *= d;
-        }
+        const k = d < 1 ? 1 : 1 / d;
+        inp.moveX = dx * k;
+        inp.moveZ = dz * k;
+        inp.sprint = d > 2 && sim.carriers().length > 0; // hurry back to help
       }
-      if (this.leaderAttachedFor > T.ai.grabDelay && d < 0.9 && me.regrabLock <= 0) inp.grip = true;
+      // join the leader, or grab back on after being knocked off while others still hold her
+      const wanted = this.leaderAttachedFor > A.grabDelay || (me.lastRelease !== null && me.lastRelease !== 'manual' && sim.carriers().length > 0);
+      if (wanted && d < 0.9 && me.regrabLock <= 0) inp.grip = true;
       return inp;
     }
 
-    // carrying
-    if (this.aloneFor > T.ai.releaseAfterAlone) {
-      inp.grip = true; // let go — the chair drops (and Grandma complains)
+    // the leader is off the chair
+    if (!leader.handle) {
+      const knockedOff = leader.lastRelease === 'grip' || leader.lastRelease === 'stretch';
+      if (this.aloneFor > (knockedOff ? A.holdForLeader : A.releaseAfterAlone)) inp.grip = true; // put her down
+      else inp.stabilise = knockedOff; // hold her steady while they scramble back
       return inp;
     }
 
-    // delayed copy of the leader's velocity
-    const target = sim.realTime;
-    const past = leader.velHistory.find((v) => v.t >= target - T.ai.reactionDelay) ?? leader.velHistory[leader.velHistory.length - 1];
-    if (past) {
-      const sp = Math.hypot(past.x, past.z);
-      const speed = T.player.walkSpeed;
-      inp.moveX = past.x / speed;
-      inp.moveZ = past.z / speed;
-      inp.sprint = sp > T.player.walkSpeed + 0.3;
+    const seen = this.perceived(dt);
+    let vx = seen?.x ?? 0;
+    let vz = seen?.z ?? 0;
+
+    // the leader is pushing but going nowhere (furniture, a closed door): don't wrench the chair round them
+    const lv = leader.body.linvel();
+    const want = Math.hypot(vx, vz);
+    const got = want > 0.1 ? (lv.x * vx + lv.z * vz) / want : 0;
+    this.stuckFor = want > 1 && got < want * 0.25 ? this.stuckFor + dt : 0;
+    if (this.stuckFor > A.leaderStuck) {
+      vx = lv.x;
+      vz = lv.z;
     }
+
+    // drift back into place around the chair, squared up to the route
+    const [ex, ez] = this.formationError();
+    let cx = ex * A.formationGain;
+    let cz = ez * A.formationGain;
+    const c = Math.hypot(cx, cz);
+    if (c > A.formationMax) {
+      cx *= A.formationMax / c;
+      cz *= A.formationMax / c;
+    }
+    vx += cx;
+    vz += cz;
+    if (want < 0.5) vz += this.dodgeTraffic();
+
+    const sp = Math.hypot(vx, vz);
+    const leaderSprints = want > T.player.walkSpeed + 0.3;
+    // only as much hurry as needed: a bot catching up jogs, it doesn't burn its grip
+    inp.sprint = leaderSprints || sp > T.player.walkSpeed + 0.5;
+    const top = inp.sprint ? T.player.sprintSpeed : T.player.walkSpeed;
+    const k = sp > top ? 1 / sp : 1 / top;
+    inp.moveX = vx * k;
+    inp.moveZ = vz * k;
+
     // mimic a team jump (slightly late)
-    const jumpBack = leader.velHistory.find((v) => v.jumped && v.t >= target - T.ai.mimicJumpLag - dt * 1.5 && v.t <= target - T.ai.mimicJumpLag + dt * 0.5);
-    if (jumpBack) inp.jump = true;
+    const target = sim.realTime;
+    if (leader.velHistory.some((v) => v.jumped && v.t >= target - A.mimicJumpLag - dt * 1.5 && v.t <= target - A.mimicJumpLag + dt * 0.5)) inp.jump = true;
 
     // look ahead for low obstacles and hop them
     const v = me.body.linvel();
-    const sp = Math.hypot(v.x, v.z);
-    if (sp > 0.6 && me.onGround) {
+    const speed = Math.hypot(v.x, v.z);
+    if (speed > 0.6 && me.onGround) {
       const pos = me.body.translation();
-      const dir = { x: v.x / sp, y: 0, z: v.z / sp };
-      const lowRay = new RAPIER.Ray({ x: pos.x, y: 0.2, z: pos.z }, dir);
-      const highRay = new RAPIER.Ray({ x: pos.x, y: 0.9, z: pos.z }, dir);
-      const probe = T.ai.jumpProbe + T.player.radius;
-      const low = sim.world.castRay(lowRay, probe, true, undefined, GROUPS.envQuery);
-      const high = sim.world.castRay(highRay, probe + 0.4, true, undefined, GROUPS.envQuery);
+      const dir = { x: v.x / speed, y: 0, z: v.z / speed };
+      const probe = A.jumpProbe + T.player.radius;
+      const low = sim.world.castRay(new RAPIER.Ray({ x: pos.x, y: 0.2, z: pos.z }, dir), probe, true, undefined, GROUPS.envQuery);
+      const high = sim.world.castRay(new RAPIER.Ray({ x: pos.x, y: 0.9, z: pos.z }, dir), probe + 0.4, true, undefined, GROUPS.envQuery);
       if (low && !high) inp.jump = true;
     }
 
-    // help stabilise when things get wobbly (not always — it's only a bot)
-    if (sim.tiltDeg > 10 && this.stabiliseRoll < T.ai.stabiliseChance) inp.stabilise = true;
+    // steady with the leader, sometimes on its own when it gets wobbly, and always (a beat late) in an emergency
+    if (sim.grandma.emergency) {
+      if (this.emergencyFor === 0) this.emergencyDelay = A.emergencyReact[0] + sim.rng() * (A.emergencyReact[1] - A.emergencyReact[0]);
+      this.emergencyFor += dt;
+    } else this.emergencyFor = 0;
+    inp.stabilise = !!seen?.steady || this.emergencyFor > this.emergencyDelay && this.emergencyFor > 0 || (sim.tiltDeg > 10 && this.stabiliseRoll < A.stabiliseChance);
     return inp;
+  }
+
+  /** Where this bot should stand relative to the leader (chair square to the route), minus where it is. */
+  private formationError(): [number, number] {
+    const sim = this.sim;
+    const leader = sim.leader;
+    const place = (id: HandleId) => {
+      const h = sim.handleLocal(id);
+      return { x: h.x, z: h.z + Math.sign(h.z) * T.player.standOffset };
+    };
+    const a = place(this.player.handle!);
+    const b = place(leader.handle!);
+    // the route runs along Z; a chair that ended up back to front is squared up that way round
+    const q = sim.chair.rotation();
+    const s = 1 - 2 * (q.x * q.x + q.y * q.y) >= 0 ? 1 : -1;
+    const lp = leader.body.translation();
+    const mp = this.player.body.translation();
+    return [lp.x + (a.x - b.x) * s - mp.x, lp.z + (a.z - b.z) * s - mp.z];
+  }
+
+  /** The leader is waiting but this bot is standing in a lane with something coming: ease back out. */
+  private dodgeTraffic(): number {
+    const sim = this.sim;
+    const p = this.player.body.translation();
+    for (const road of sim.level.roads) {
+      if (Math.abs(p.z - road.z) > 4) continue;
+      for (const m of sim.movers) {
+        if (!road.cars.includes(m.def) || !('box' in m.def.shape)) continue;
+        const mp = m.body.translation();
+        if (Math.abs(mp.z - p.z) > m.def.shape.box[2] + T.player.radius + 0.25) continue;
+        const eta = ((p.x - mp.x) * Math.sign(m.v.x) - m.def.shape.box[0]) / Math.abs(m.v.x || 1);
+        const passing = (2 * m.def.shape.box[0] + 1.2) / Math.abs(m.v.x || 1); // stay back until its tail has gone by
+        if (eta > -passing && eta < T.ai.laneDodge) return Math.sign(sim.leader.body.translation().z - p.z) * T.player.walkSpeed * 0.8;
+      }
+    }
+    return 0;
   }
 }

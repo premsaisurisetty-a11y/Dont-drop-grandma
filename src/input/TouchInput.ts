@@ -1,7 +1,21 @@
 /**
  * Mobile / tablet controls: a floating joystick on the left, action buttons on the right,
  * and drag-anywhere-else to turn the camera. Page scrolling and zooming are blocked during play.
+ * Letting go of the chair needs a short hold, so a stray thumb on GRAB can't drop Grandma.
  */
+/** Joystick feel: ignore the first tremble, reach full speed a little before the rim. */
+export function stickAxis(dx: number, dy: number, radius: number): { r: number; f: number } {
+  const d = Math.hypot(dx, dy) / radius;
+  const DEAD = 0.14;
+  const FULL = 0.85;
+  if (d < DEAD) return { r: 0, f: 0 };
+  const k = Math.min(1, (d - DEAD) / (FULL - DEAD)) / (d * radius);
+  return { r: dx * k, f: -dy * k };
+}
+
+/** ms GRAB must be held to let go of a handle */
+export const LET_GO_HOLD = 280;
+
 export class TouchInput {
   readonly enabled: boolean;
   moveF = 0; // forward (+) / back (-)
@@ -12,6 +26,10 @@ export class TouchInput {
   camDX = 0;
   camDY = 0;
   private grabQueued = false;
+  private carrying = false;
+  private letGoTimer: number | null = null;
+  private grabBtn: HTMLElement | null = null;
+  private runBtn: HTMLElement | null = null;
   private stickId: number | null = null;
   private camId: number | null = null;
   private origin = { x: 0, y: 0 };
@@ -48,19 +66,33 @@ export class TouchInput {
       el.addEventListener('touchcancel', end);
     };
     btn('t-jump', () => (this.jump = true), () => (this.jump = false));
-    btn('t-grab', () => (this.grabQueued = true), () => {});
+    btn(
+      't-grab',
+      () => {
+        if (!this.carrying) this.grabQueued = true;
+        else this.letGoTimer = window.setTimeout(() => (this.grabQueued = true), LET_GO_HOLD);
+      },
+      () => this.cancelLetGo(),
+    );
     btn('t-steady', () => (this.stabilise = true), () => (this.stabilise = false));
-    btn('t-run', () => (this.sprint = !this.sprint), () => {});
+    btn('t-run', () => this.setSprint(!this.sprint), () => {});
+    this.grabBtn = document.getElementById('t-grab');
+    this.runBtn = document.getElementById('t-run');
+    // a phone call, a notification or a lost touch must never leave a button or the stick held down
+    window.addEventListener('blur', () => this.reset());
+    document.addEventListener('visibilitychange', () => document.hidden && this.reset());
 
     this.root.addEventListener(
       'touchstart',
       (e) => {
         onFirstTouch();
         for (const t of Array.from(e.changedTouches)) {
-          if (t.clientX < window.innerWidth * 0.45 && this.stickId === null) {
+          if (t.clientX < window.innerWidth * 0.45 && t.clientY > window.innerHeight * 0.3 && this.stickId === null) {
             this.stickId = t.identifier;
-            this.origin = { x: t.clientX, y: t.clientY };
-            this.base.style.transform = `translate(${t.clientX}px, ${t.clientY}px)`;
+            // keep the whole stick on the screen, even when the thumb lands in a corner
+            const m = 62;
+            this.origin = { x: Math.max(m, t.clientX), y: Math.min(window.innerHeight - m, t.clientY) };
+            this.base.style.transform = `translate(${this.origin.x}px, ${this.origin.y}px)`;
             this.base.classList.add('active');
           } else if (this.camId === null) {
             this.camId = t.identifier;
@@ -84,8 +116,9 @@ export class TouchInput {
               dy = (dy / d) * R;
             }
             this.knob.style.transform = `translate(${dx}px, ${dy}px)`;
-            this.moveR = dx / R;
-            this.moveF = -dy / R;
+            const a = stickAxis(dx, dy, R);
+            this.moveR = a.r;
+            this.moveF = a.f;
           } else if (t.identifier === this.camId) {
             this.camDX += t.clientX - this.last.x;
             this.camDY += t.clientY - this.last.y;
@@ -98,16 +131,48 @@ export class TouchInput {
     );
     const end = (e: TouchEvent) => {
       for (const t of Array.from(e.changedTouches)) {
-        if (t.identifier === this.stickId) {
-          this.stickId = null;
-          this.moveF = this.moveR = 0;
-          this.knob.style.transform = '';
-          this.base.classList.remove('active');
-        } else if (t.identifier === this.camId) this.camId = null;
+        if (t.identifier === this.stickId) this.dropStick(); else if (t.identifier === this.camId) this.camId = null;
       }
     };
     this.root.addEventListener('touchend', end);
     this.root.addEventListener('touchcancel', end);
+  }
+
+  private dropStick(): void {
+    this.stickId = null;
+    this.moveF = this.moveR = 0;
+    this.knob.style.transform = '';
+    this.base.classList.remove('active');
+    this.setSprint(false); // RUN is for this stride only: standing still turns it off
+  }
+
+  private setSprint(on: boolean): void {
+    this.sprint = on;
+    this.runBtn?.classList.toggle('on', on);
+  }
+
+  private cancelLetGo(): void {
+    if (this.letGoTimer !== null) clearTimeout(this.letGoTimer);
+    this.letGoTimer = null;
+  }
+
+  /** Forget every held button and finger. */
+  reset(): void {
+    if (!this.enabled) return;
+    this.dropStick();
+    this.cancelLetGo();
+    this.camId = null;
+    this.jump = this.stabilise = this.grabQueued = false;
+    for (const id of ['t-jump', 't-grab', 't-steady', 't-run']) document.getElementById(id)?.classList.remove('down');
+  }
+
+  /** While you hold a handle the GRAB button becomes "hold to let go". */
+  setCarrying(on: boolean): void {
+    if (!this.enabled || on === this.carrying) return;
+    this.carrying = on;
+    this.cancelLetGo();
+    if (this.grabBtn) this.grabBtn.innerHTML = on ? 'LET GO<small>hold</small>' : 'GRAB';
+    this.grabBtn?.classList.toggle('letgo', on);
   }
 
   consumeGrab(): boolean {

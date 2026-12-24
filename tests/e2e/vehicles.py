@@ -1,7 +1,7 @@
 """
 Browser checks for the Blender traffic (car.glb, lorry.glb, bike.glb).
 Usage:  npm run build && npm run build:poki && npm run build:single && python3 tests/e2e/vehicles.py [--shots DIR]
-Covers: Endless road crossings and Main Road lanes (both directions), Story roads (Maple Street),
+Covers: Endless road crossings (both directions), Story roads (Maple Street),
 GLB instances for every vehicle, palette paint shared per colour and identical on host and client,
 wheels rolling with the real speed, noses along the travel direction, contact shadows, knockback still
 happening, chunk streaming (no re-downloads, instances released), procedural fallback when the GLBs
@@ -10,6 +10,7 @@ are blocked, mobile, Poki and single-file builds, and the render cost with vehic
 """
 import functools, http.server, json, os, socketserver, sys, threading, time
 from playwright.sync_api import sync_playwright
+from returning import RETURNING, pick  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
 
 HERE = os.path.dirname(__file__)
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -62,10 +63,10 @@ TRAFFIC = """() => { const r = window.__ddg.renderer, s = window.__ddg.sim, out 
   return out }"""
 
 # stream ahead until a chunk with this template loads, then restart the team at the checkpoint before it
-GOTO = """(kind) => { const s = window.__ddg.sim; let found = null;
+GOTO = """(after) => { const s = window.__ddg.sim; let found = null;
   for (let z = s.chair.translation().z - 10; z > -1500 && !found; z -= 12) {
     s.streamCourse(z);
-    for (const c of s.chunks.values()) if (kind === 'road' ? c.roads.length : c.mainRoads.length) { found = c; break; } }
+    for (const c of s.chunks.values()) if (c.roads.length && c.index > after) { found = c; break; } }
   if (!found) return null;
   const cps = s.level.checkpoints; let idx = -1;
   for (let i = 0; i < cps.length; i++) if (cps[i].z > found.z0 - 0.01) idx = i;
@@ -99,26 +100,27 @@ with sync_playwright() as p:
                                       '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'])
     def page_for(**kw):
         pg = browser.new_page(**kw)
+        pg.add_init_script(RETURNING)
         pg.on('pageerror', lambda e: errors.append(str(e)))
         return pg
 
     def start(pg, url, route, team=None):
         pg.goto(url)
         pg.wait_for_function('window.__ddg !== undefined', timeout=60000)
-        pg.select_option('#route', route)
+        pick(pg, 'route', route)
         if team: pg.click(f'#team-chips .chip[data-ai="{team}"]')
         pg.click('#btn-play')
         pg.wait_for_function("window.__ddg.sim.phase === 'playing'", timeout=20000)
         pg.wait_for_function("['car','lorry','bike'].every(id => window.__ddg.assets.isReady(id))", timeout=20000)
         pg.wait_for_timeout(300)
 
-    print('# Endless: crossing road, Main Road, streaming, knockback')
+    print('# Endless: crossing road, streaming, knockback')
     pg = page_for(viewport={'width': 1280, 'height': 720})
     fetched = {}
     pg.on('response', lambda r: fetched.__setitem__(r.url.split('/')[-1].split('-')[0], fetched.get(r.url.split('/')[-1].split('-')[0], 0) + 1) if r.url.endswith('.glb') else None)
     start(pg, 'http://127.0.0.1:4194/index.html', 'endless', team=3)
     pg.keyboard.press('KeyE')
-    at = pg.evaluate(GOTO, 'road')
+    at = pg.evaluate(GOTO, -1)
     check(at is not None, f'reached a road crossing {at}')
     pg.wait_for_timeout(1500)
     rows = vehicle_checks(pg, 'crossing')
@@ -126,13 +128,7 @@ with sync_playwright() as p:
     dirs = pg.evaluate("() => window.__ddg.sim.movers.filter(m => m.def.motion.type === 'traffic').map(m => m.def.motion.direction)")
     check(set(dirs) >= {1, -1}, f'both directions present {sorted(set(dirs))}')
     shot(pg, 'v01_endless_crossing')
-    at2 = pg.evaluate(GOTO, 'mainroad')
-    check(at2 is not None, f'reached a Main Road {at2}')
-    pg.wait_for_timeout(1500)
-    until(pg, "() => window.__ddg.sim.movers.some(m => m.def.motion.type === 'lane' && m.track.p.y > -1)", 10)
-    vehicle_checks(pg, 'Main Road lanes', 'lane')
-    shot(pg, 'v02_endless_mainroad')
-    # render cost here: four carriers, Grandma, chair and the Main Road traffic
+    # render cost here: four carriers, Grandma, chair and the crossing traffic
     perf_js = """() => new Promise(done => { const r = window.__ddg.renderer, rr = r.renderer; const t = []; let last = performance.now(), k = 0;
       const tick = () => { const now = performance.now(); t.push(now - last); last = now;
         if (++k < 60) requestAnimationFrame(tick); else { t.sort((a, b) => a - b);
@@ -142,12 +138,12 @@ with sync_playwright() as p:
           done({ medianMs: t[30], p95Ms: t[57], calls: rr.info.render.calls, frameTris: rr.info.render.triangles, vehicles: [...r.movers.values()].filter(v => v.vehicle).length,
                  vehicleMeshes: vp, vehicleTris: vt, vehicleMaterials: vm.size, geometries: rr.info.memory.geometries, textures: rr.info.memory.textures }) } };
       requestAnimationFrame(tick) })"""
-    measures['glb_mainroad'] = pg.evaluate(perf_js)
+    measures['glb_crossing'] = pg.evaluate(perf_js)
     # knockback still happens (collision is the physics box, unchanged)
-    until(pg, "() => window.__ddg.sim.movers.some(m => m.def.motion.type === 'lane' && m.track.p.y > -1 && Math.hypot(m.v.x, m.v.z) > 1)", 15)
+    until(pg, "() => window.__ddg.sim.movers.some(m => m.def.motion.type === 'traffic' && Math.hypot(m.v.x, m.v.z) > 1 && Math.abs(m.body.translation().x) < 11)", 30)
     hit = pg.evaluate("""() => new Promise(done => { const s = window.__ddg.sim; let got = false;
       s.events.on('knockback', () => { got = true });
-      const m = s.movers.find(m => m.def.motion.type === 'lane' && m.track.p.y > -1 && Math.hypot(m.v.x, m.v.z) > 1);
+      const m = s.movers.find(m => m.def.motion.type === 'traffic' && Math.hypot(m.v.x, m.v.z) > 1 && Math.abs(m.body.translation().x) < 12);
       if (!m) return done('no vehicle');
       const p = m.body.translation(), v = m.v, sp = Math.hypot(v.x, v.z);
       const h = s.human; if (h.handle) s.release(h, 'manual');
@@ -157,7 +153,8 @@ with sync_playwright() as p:
     check(hit is True, f'a vehicle still knocks a carrier back ({hit})')
     # streaming: move on, old vehicles go, no GLB is fetched twice
     n_before = pg.evaluate("() => window.__ddg.assets.liveCount")
-    pg.evaluate(GOTO, 'road')
+    nxt = pg.evaluate(GOTO, at['chunk'] if at else -1)
+    check(nxt is not None, f'moved on to the next crossing {nxt}')
     pg.wait_for_timeout(1200)
     st = pg.evaluate("""() => { const r = window.__ddg.renderer, s = window.__ddg.sim;
       const glb = [...r.movers.values()].filter(v => v.inst).length;
@@ -184,25 +181,24 @@ with sync_playwright() as p:
     for k in ('car', 'lorry', 'bike'): pg.route(f'**/{k}-*.glb', lambda route: route.abort())
     pg.goto('http://127.0.0.1:4194/index.html')
     pg.wait_for_function('window.__ddg !== undefined', timeout=60000)
-    pg.select_option('#route', 'endless'); pg.click('#team-chips .chip[data-ai="3"]'); pg.click('#btn-play')
+    pick(pg, 'route', 'endless'); pg.click('#team-chips .chip[data-ai="3"]'); pg.click('#btn-play')
     pg.wait_for_function("window.__ddg.sim.phase === 'playing'", timeout=20000)
     pg.keyboard.press('KeyE')
-    pg.evaluate(GOTO, 'mainroad'); pg.wait_for_timeout(1500)
-    until(pg, "() => window.__ddg.sim.movers.some(m => m.def.motion.type === 'lane' && m.track.p.y > -1)", 10)
+    pg.evaluate(GOTO, -1); pg.wait_for_timeout(1500)
     rows = pg.evaluate(TRAFFIC)
     check(rows and all(r['procedural'] and r['paint'] in PALETTE for r in rows), f'procedural stand-ins, palette colours ({len(rows)})')
     shot(pg, 'v04_fallback_procedural')
-    measures['procedural_mainroad'] = pg.evaluate(perf_js)
+    measures['procedural_crossing'] = pg.evaluate(perf_js)
     pg.close()
 
     print('# Mobile')
     pg = page_for(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, device_scale_factor=2)
     pg.goto('http://127.0.0.1:4194/index.html')
     pg.wait_for_function('window.__ddg !== undefined', timeout=60000)
-    pg.select_option('#route', 'endless'); pg.tap('#btn-play')
+    pick(pg, 'route', 'endless'); pg.tap('#btn-play')
     pg.wait_for_function("window.__ddg.sim.phase === 'playing'", timeout=20000)
     pg.wait_for_function("['car','lorry','bike'].every(id => window.__ddg.assets.isReady(id))", timeout=20000)
-    pg.evaluate(GOTO, 'road'); pg.wait_for_timeout(1500)
+    pg.evaluate(GOTO, -1); pg.wait_for_timeout(1500)
     rows = pg.evaluate(TRAFFIC)
     check(rows and all(r['glb'] for r in rows), 'mobile: Blender vehicles')
     shot(pg, 'v05_mobile')
@@ -223,15 +219,16 @@ with sync_playwright() as p:
     print('# Single-file build')
     pg = page_for(viewport={'width': 960, 'height': 540})
     start(pg, 'http://127.0.0.1:4196/index.html', 'endless', team=1)
-    pg.evaluate(GOTO, 'road'); pg.wait_for_timeout(1500)
+    pg.evaluate(GOTO, -1); pg.wait_for_timeout(1500)
     rows = pg.evaluate(TRAFFIC)
     check(rows and all(r['glb'] for r in rows), 'single-file build: Blender vehicles (inlined GLBs)')
     pg.close()
 
     print('# Online multiplayer: same vehicles and colours on host and client')
     ctx = browser.new_context(viewport={'width': 960, 'height': 540})
+    ctx.add_init_script(RETURNING)
     A, B = ctx.new_page(), ctx.new_page()
-    for x in (A, B): x.on('pageerror', lambda e: errors.append(str(e)))
+    for x, tag in ((A, 'host'), (B, 'client')): x.on('pageerror', lambda e, tag=tag: errors.append(f'{tag}: {e} {getattr(e, "stack", "")[:300]}'))
     A.goto('http://127.0.0.1:4194/index.html?net=local')
     A.wait_for_function('window.__ddg !== undefined', timeout=60000)
     A.click('#btn-online'); A.click('#btn-create')
@@ -239,14 +236,14 @@ with sync_playwright() as p:
     code = A.inner_text('#room-code').strip().lower()
     B.goto(f'http://127.0.0.1:4194/index.html?net=local&room={code}')
     B.wait_for_function("window.__ddg && window.__ddg.match && window.__ddg.match.slots.length === 2", timeout=20000)
-    A.select_option('#room-route', 'endless')
+    pick(A, 'room-route', 'endless')
     B.wait_for_function("window.__ddg.sim.course === 'endless'", timeout=10000)
     B.click('#btn-ready')
     A.wait_for_function("!document.getElementById('btn-start').disabled", timeout=10000)
     A.click('#btn-start')
     B.wait_for_function("window.__ddg.match.started", timeout=10000)
     A.wait_for_timeout(500)
-    check(A.evaluate(GOTO, 'road') is not None, 'host jumps to a road crossing')
+    check(A.evaluate(GOTO, -1) is not None, 'host jumps to a road crossing')
     for x in (A, B):
         x.wait_for_function("['car','lorry','bike'].every(id => window.__ddg.assets.isReady(id)) && window.__ddg.sim.movers.length > 0", timeout=20000)
     A.bring_to_front(); A.wait_for_timeout(800); B.bring_to_front(); B.wait_for_timeout(800)

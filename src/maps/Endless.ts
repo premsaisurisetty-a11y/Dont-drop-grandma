@@ -1,6 +1,8 @@
 import type { CheckpointDef, MoverDef, StaticBox, ZoneDef } from './GrandmaHouse';
-import type { Road } from './Neighborhood';
+import { CROSSWALK_HALF_WIDTH, type Road } from './Neighborhood';
+import { DIFFICULTIES } from '../config/difficulty';
 import { TUNING as T } from '../config/tuning';
+import type { TutorialMarks } from '../sim/Tutorial';
 
 /**
  * ENDLESS MODE — a procedurally generated route that never ends.
@@ -20,14 +22,13 @@ export const LOOK_AHEAD = 3; // chunks kept loaded in front of the chair
 export const LOOK_BEHIND = 1;
 export const ENDLESS_LIVES = 3; // drops allowed before the run is over
 
-export type TemplateKind = 'hurdle' | 'truck' | 'balls' | 'lamp' | 'milk' | 'doors' | 'ramp' | 'road' | 'slalom' | 'mainroad';
+export type TemplateKind = 'hurdle' | 'truck' | 'balls' | 'lamp' | 'milk' | 'doors' | 'ramp' | 'road' | 'slalom';
 
 export type WaitRule =
   | { kind: 'sweep'; mover: string; min: number } // a sweeping hazard is far away and moving further
   | { kind: 'band'; mover: string; min: number; max: number } // hazard just left the centre band
   | { kind: 'doors'; mover: string; period: number; phase: number }
-  | { kind: 'road'; road: string }
-  | { kind: 'lane'; vehicles: string[]; zLo: number; zHi: number; need: number }; // no vehicle in that stretch of lane for `need` s
+  | { kind: 'road'; road: string };
 
 /** A point on the suggested line through the chunk (used by the autopilot and tests). */
 export interface PathPoint {
@@ -50,7 +51,6 @@ export interface ChunkDef {
   hurdles: number[];
   slippery: ZoneDef[];
   roads: Road[];
-  mainRoads: MainRoad[];
   checkpoint: CheckpointDef | null;
   path: PathPoint[];
   decor: { x: number; z: number; kind: 'tree' | 'bush' | 'lamp-post'; scale: number }[];
@@ -86,6 +86,30 @@ export const chunkStart = (index: number) => ENDLESS_START_Z - index * CHUNK_LEN
 export const chunkAt = (z: number) => Math.max(0, Math.floor((ENDLESS_START_Z - z) / CHUNK_LEN));
 export const distanceAt = (z: number) => Math.max(0, -z);
 
+/** Distances (m) worth celebrating: 100, 250, 500, 750, 1000, then every 500. */
+const MILESTONES = [100, 250, 500, 750, 1000];
+export function nextMilestone(distance: number): number {
+  return MILESTONES.find((m) => m > distance) ?? (Math.floor(distance / 500) + 1) * 500;
+}
+
+/** A spill straight before a timed hazard leaves the rear carriers with no grip on the ground exactly
+ * when they must start or stop, so these never follow one another inside a chunk. */
+const NEVER_AFTER: Partial<Record<TemplateKind, TemplateKind[]>> = { milk: ['truck', 'balls', 'doors', 'road'] };
+
+/**
+ * Traffic timing for one road (seconds on the Normal clock). Both lanes share one period, so the
+ * pattern repeats and a gap long enough to cross comes round every period, on every difficulty.
+ */
+export function roadTiming(cars: { speed: number; half: number }[], offset: number): { period: number; blocked: number } {
+  const w = cars.map((c) => (2 * (CROSSWALK_HALF_WIDTH + c.half)) / c.speed);
+  const blocked = Math.max(w[0]!, offset + w[1]!);
+  const hard = DIFFICULTIES.hard.traffic;
+  const need = hard * (T.traffic.crossingSeconds + T.traffic.gapMargin) + blocked;
+  return { period: Math.max(need, ...cars.map((c) => MIN_LANE_LENGTH / c.speed)), blocked };
+}
+/** vehicles wrap round out of sight, so a lane is never shorter than this (m) */
+const MIN_LANE_LENGTH = 46;
+
 /** Length (m, along the route) each template needs, approach space included. */
 export const TEMPLATE_LEN: Record<TemplateKind, number> = {
   hurdle: 5,
@@ -97,7 +121,6 @@ export const TEMPLATE_LEN: Record<TemplateKind, number> = {
   ramp: 9,
   road: 11.5,
   slalom: 12,
-  mainroad: 18.5,
 };
 
 const REGION_TOP = 5; // keep the first 5 m of a chunk clear for the checkpoint respawn
@@ -109,14 +132,13 @@ interface Built {
   hurdles: number[];
   slippery: ZoneDef[];
   roads: Road[];
-  mainRoads: MainRoad[];
   path: PathPoint[];
   cookie: { x: number; z: number } | null;
 }
 
 /** One obstacle template, laid out from `zt` (its top edge) downwards. */
 function buildTemplate(kind: TemplateKind, zt: number, id: string, level: number, rng: () => number): Built {
-  const out: Built = { boxes: [], movers: [], hurdles: [], slippery: [], roads: [], mainRoads: [], path: [], cookie: null };
+  const out: Built = { boxes: [], movers: [], hurdles: [], slippery: [], roads: [], path: [], cookie: null };
   const side = rng() < 0.5 ? -1 : 1;
   switch (kind) {
     case 'hurdle': {
@@ -214,18 +236,27 @@ function buildTemplate(kind: TemplateKind, zt: number, id: string, level: number
     case 'road': {
       const z = zt - 5.75;
       const speed = 3.8 + 2 * level;
-      const phase = rng() * 46;
+      const at = rng(); // where in the pattern the clock starts
       const name = `${id} road`;
+      const lanes = ([1, -1] as const).map((direction) => {
+        const v = pickVehicle(rng, level);
+        return { ...v, direction, speed: speed * v.pace, half: v.length };
+      });
+      const offset = 0.2 + 0.6 * ((at * 7) % 1); // the second lane's vehicle follows the first by this (s)
+      const { period } = roadTiming(lanes, offset);
       out.roads.push({
         name,
         z,
-        cars: ([1, -1] as const).map((direction, lane) => {
-          const v = pickVehicle(rng, level);
+        cars: lanes.map((v, lane) => {
+          const { direction } = v;
+          const length = v.speed * period;
+          const enter = length / 2 - (CROSSWALK_HALF_WIDTH + v.length); // travel at which it reaches the crossing
+          const phase = (((enter - v.speed * (at * period + lane * offset)) % length) + length) % length;
           return {
             name: `${name} ${v.model} ${lane + 1}`,
             model: v.model,
             shape: { box: [v.length, v.height, v.width] as [number, number, number] },
-            motion: { type: 'traffic' as const, z: z + direction * 1.58, y: v.height, length: 46, direction, speed: speed * v.pace, phase: phase + lane * 2.4 },
+            motion: { type: 'traffic' as const, z: z + direction * 1.58, y: v.height, length, direction, speed: v.speed, phase },
             knock: true,
             color: v.color,
           };
@@ -233,78 +264,6 @@ function buildTemplate(kind: TemplateKind, zt: number, id: string, level: number
       });
       out.movers.push(...out.roads[0]!.cars);
       out.path.push({ x: 0, z: zt - 0.2, wait: { kind: 'road', road: name }, sprint: 2.4 }, { x: 0, z: zt - 11.5 });
-      break;
-    }
-    case 'mainroad': {
-      // Walk ALONG a two-lane road. Roadworks block the footpath, so the team has to step into
-      // the near lane (oncoming traffic) in a gap. Vehicles come out of / go into underpasses.
-      const zc = zt - 9.2; // roadworks centre
-      const top = zt - 1.8; // underpass centres
-      const bottom = zt - 16.7;
-      const roadX = 5.2;
-      const nearX = 2.6; // oncoming lane (+Z, towards the team)
-      const farX = 6.6; // same direction as the team
-      const zA = zt - 0.9;
-      const zB = zt - 17.6;
-      out.boxes.push(
-        { name: `${id} footpath`, kind: 'paving', pos: [-4.1, 0.02, zt - 9.25], half: [5.3, 0.012, 9.25], color: 0xcfc6b5, collide: false },
-        { name: `${id} asphalt`, kind: 'paving', pos: [roadX, 0.024, zt - 9.25], half: [4.0, 0.012, 9.25], color: 0x3c4049, collide: false },
-        { name: `${id} kerb`, kind: 'decor', pos: [1.2, 0.06, zt - 9.25], half: [0.12, 0.06, 9.25], color: 0xe8e2d2, collide: false },
-      );
-      for (let z = zt - 4.4; z > zt - 15; z -= 3) {
-        out.boxes.push({ name: `${id} dash ${z.toFixed(1)}`, kind: 'decor', pos: [4.6, 0.04, z], half: [0.08, 0.01, 0.7], color: 0xf4f1e6, collide: false });
-      }
-      for (const [tag, zp] of [['top', top], ['bottom', bottom]] as const) {
-        out.boxes.push(
-          { name: `${id} underpass ${tag} roof`, kind: 'decor', pos: [roadX, 3.0, zp], half: [4.2, 0.3, 1.6], color: 0x8b909a },
-          { name: `${id} underpass ${tag} wall`, kind: 'decor', pos: [1.05, 1.5, zp], half: [0.2, 1.5, 1.6], color: 0x9da2ab },
-          { name: `${id} underpass ${tag} mouth`, kind: 'decor', pos: [roadX, 0.04, zp], half: [3.9, 0.012, 1.5], color: 0x15171b, collide: false },
-          { name: `${id} underpass ${tag} stripe`, kind: 'decor', pos: [roadX, 2.62, zp + (tag === 'top' ? -1.62 : 1.62)], half: [4.2, 0.1, 0.03], color: 0xffc52e, collide: false },
-        );
-      }
-      // roadworks: a dug-up footpath behind barriers (one solid collider, drawn as barriers + mound)
-      out.boxes.push(
-        { name: `${id} roadworks`, kind: 'boundary', pos: [-4.4, 1, zc], half: [4.6, 1, 2.3], color: 0 },
-        { name: `${id} pit`, kind: 'decor', pos: [-4.4, 0.035, zc], half: [4.4, 0.012, 2.1], color: 0x5b3d26, collide: false },
-        { name: `${id} mound`, kind: 'decor', pos: [-5.6, 0.45, zc - 0.3], half: [1.9, 0.45, 1.2], color: 0x8a5a34, collide: false },
-        { name: `${id} sign`, kind: 'decor', pos: [-0.1, 1.35, zc + 2.45], half: [0.55, 0.32, 0.04], color: 0xffcf2e, collide: false },
-        { name: `${id} sign post`, kind: 'decor', pos: [-0.1, 0.55, zc + 2.45], half: [0.04, 0.55, 0.04], color: 0x50545c, collide: false },
-      );
-      for (const [y, color] of [[0.8, 0xff6d1a], [0.45, 0xf4f1e6]] as const) {
-        for (const s of [-1, 1])
-          out.boxes.push({ name: `${id} barrier ${y} ${s}`, kind: 'decor', pos: [-4.4, y, zc + s * 2.3], half: [4.6, 0.1, 0.05], color, collide: false });
-        out.boxes.push({ name: `${id} barrier ${y} side`, kind: 'decor', pos: [0.2, y, zc], half: [0.05, 0.1, 2.3], color, collide: false });
-      }
-      // traffic
-      const late = level;
-      const gapS = T.mainRoad.gapSeconds + (T.mainRoad.gapSecondsLate - T.mainRoad.gapSeconds) * late;
-      const lane = (x: number, from: number, to: number, n: number, k: number): MoverDef => {
-        const v = pickVehicle(rng, level);
-        const speed = (5.2 + 1.6 * level) * v.pace;
-        const len = Math.abs(to - from);
-        const loop = len + speed * gapS * (x === nearX ? 1 : 0.6);
-        return {
-          name: `${id} lane ${n} ${v.model} ${k}`,
-          model: v.model,
-          shape: { box: [v.width, v.height, v.length] as [number, number, number] }, // world-aligned: Z = length
-          motion: { type: 'lane', x, y: v.height, zStart: from, zEnd: to, speed, loop, phase: rng() * loop + k * loop * 0.5, sink: 2.6 },
-          knock: true,
-          color: v.color,
-        };
-      };
-      const near = [lane(nearX, zB, zA, 1, 0)];
-      out.movers.push(...near, lane(farX, zA, zB, 2, 0), lane(farX, zA, zB, 2, 1));
-      const rule: WaitRule = { kind: 'lane', vehicles: near.map((m) => m.name), zLo: zt - 13.4, zHi: zt - 5.4, need: T.mainRoad.passSeconds };
-      out.mainRoads.push({ name: `${id} main road`, zTop: zt, zBottom: zt - 18.5, waitZ: zt - 4.2, rule });
-      out.path.push(
-        { x: -1.5, z: zt - 0.4 },
-        { x: -1.5, z: zt - 4.2, wait: rule, sprint: 3.4 },
-        { x: 2.0, z: zt - 6.4 },
-        { x: 2.0, z: zt - 12.0 },
-        { x: -1.5, z: zt - 14.2 },
-        { x: -1.5, z: zt - 18.5 },
-      );
-      out.cookie = { x: 2.0, z: zc };
       break;
     }
     case 'slalom': {
@@ -337,16 +296,7 @@ const POOL: { kind: TemplateKind; from: number; weight: number }[] = [
   { kind: 'balls', from: 4, weight: 0.9 },
   { kind: 'road', from: 3, weight: 1.1 },
   { kind: 'doors', from: 5, weight: 0.8 },
-  { kind: 'mainroad', from: 3, weight: 1.9 },
 ];
-
-export interface MainRoad {
-  name: string;
-  zTop: number;
-  zBottom: number;
-  waitZ: number; // wait here (chair centre) for a gap
-  rule: Extract<WaitRule, { kind: 'lane' }>;
-}
 
 /** Vehicle sizes are half extents (m): length along travel, height, width. */
 const VEHICLES = [
@@ -362,8 +312,9 @@ function pickVehicle(rng: () => number, level: number) {
   return { ...v, color: v.colors[Math.floor(rng() * v.colors.length)]! };
 }
 
-function pick(rng: () => number, index: number, maxLen: number, avoid: TemplateKind | null): TemplateKind | null {
-  const options = POOL.filter((p) => p.from <= index && TEMPLATE_LEN[p.kind] <= maxLen && p.kind !== avoid);
+function pick(rng: () => number, index: number, maxLen: number, after: TemplateKind | null): TemplateKind | null {
+  const never = after ? [after, ...(NEVER_AFTER[after] ?? [])] : [];
+  const options = POOL.filter((p) => p.from <= index && TEMPLATE_LEN[p.kind] <= maxLen && !never.includes(p.kind));
   if (!options.length) return null;
   let r = rng() * options.reduce((a, o) => a + o.weight, 0);
   for (const o of options) if ((r -= o.weight) <= 0) return o.kind;
@@ -379,7 +330,7 @@ export function generateChunk(seed: number, index: number): ChunkDef {
   const level = Math.min(1, Math.max(0, (index - 1) / 24));
   const chunk: ChunkDef = {
     index, z0, z1, theme, level, templates: [],
-    boxes: [], movers: [], cookies: [], hurdles: [], slippery: [], roads: [], mainRoads: [], checkpoint: null, path: [], decor: [],
+    boxes: [], movers: [], cookies: [], hurdles: [], slippery: [], roads: [], checkpoint: null, path: [], decor: [],
   };
   // ground, path and fences (chunk 0 also covers the area behind the start)
   const top = index === 0 ? z0 + 1 : z0;
@@ -433,7 +384,6 @@ export function generateChunk(seed: number, index: number): ChunkDef {
     chunk.boxes.push(...b.boxes);
     chunk.movers.push(...b.movers.filter((m) => !b.roads.some((r) => r.cars.includes(m))));
     chunk.roads.push(...b.roads);
-    chunk.mainRoads.push(...b.mainRoads);
     for (const r of b.roads) chunk.movers.push(...r.cars);
     chunk.hurdles.push(...b.hurdles);
     chunk.slippery.push(...b.slippery);
@@ -444,6 +394,35 @@ export function generateChunk(seed: number, index: number): ChunkDef {
   chunk.templates = kinds;
   chunk.path.push({ x: 0, z: z1 - 1 });
   return chunk;
+}
+
+/**
+ * First run only (solo): chunks 0 and 1 are laid out by hand so each lesson has room, then the normal
+ * seeded chunks take over. Multiplayer never uses these, so clients still only need the seed.
+ */
+export const TUTORIAL_CHUNKS = 2;
+export const ENDLESS_TUTORIAL: TutorialMarks = { turnZ: -9.4, obstacleZ: -24, clearZ: -31 };
+export function tutorialChunk(seed: number, index: number): ChunkDef {
+  const c = generateChunk(seed, 0);
+  if (index === 0) {
+    // one planter to steer round, a cookie marking the gap
+    c.boxes.push({ name: 'c0t0 planter', kind: 'planter', pos: [-3.6, 0.4, -7.4], half: [5, 0.4, 0.4], color: 0xc27855 });
+    c.cookies = [{ x: 3.6, z: -7.4, id: 0 }];
+    c.path = [{ x: 0, z: -1.5 }, { x: 3.6, z: -4.6 }, { x: 3.6, z: -10 }, { x: 0, z: -13.5 }, { x: 0, z: c.z1 - 1 }];
+    return c;
+  }
+  const plain = generateChunk(seed, index);
+  const id = `c${index}t0`;
+  const b = buildTemplate('truck', -23, id, 0, () => 0.25);
+  return {
+    ...plain,
+    templates: ['truck'],
+    boxes: plain.boxes.filter((x) => x.name.startsWith(`c${index} `)), // ground, path, fences
+    movers: b.movers,
+    cookies: [{ x: 0, z: -34, id: index * 4 }],
+    hurdles: [], slippery: [], roads: [],
+    path: [{ x: 0, z: plain.z0 - 2.4 }, ...b.path, { x: 0, z: plain.z1 - 1 }],
+  };
 }
 
 /** Base level for endless mode: everything else streams in as chunks. */

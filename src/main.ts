@@ -19,6 +19,8 @@ import { LobbyScreen } from './ui/LobbyScreen';
 import { NETLIB_GAME_ID } from './config/network';
 import { initPoki } from './platform/Poki';
 import { DebugOverlay } from './ui/DebugOverlay';
+import { PlaytestLog } from './dev/PlaytestLog';
+import { trafficThreats } from './sim/Danger';
 import { createAssetManager } from './rendering/assets';
 import { installErrorToast } from './ui/ErrorToast';
 
@@ -65,10 +67,21 @@ async function boot() {
   window.addEventListener('pointerdown', unlockAudio);
   window.addEventListener('keydown', unlockAudio);
 
+  const log = new PlaytestLog(sim);
+  /** Endless: remember the furthest point even if the run is abandoned. */
+  const bankDistance = () => {
+    if (sim.course === 'endless' && !sim.tutorial) progress.noteDistance(sim.distance, sim.difficulty);
+  };
   const startPlaying = () => {
     hud.show(null);
     touch.setVisible(true);
-    if (sim.phase === 'ready') sim.start();
+    log.begin();
+    if (sim.phase === 'ready') {
+      // first time here (and playing solo): learn by doing, on the way
+      if (!online() && !autopilot && progress.data.tutorial === 'new') sim.beginTutorial();
+      newRunStarted();
+      sim.start();
+    }
     else if (sim.phase === 'paused') sim.pause(false);
     lockPointer();
   };
@@ -88,6 +101,16 @@ async function boot() {
     if (!online()) sim.pause(false);
     touch.setVisible(true);
   });
+  /** A fresh Endless run: today's best is the one to beat. */
+  let bestAnnounced = false;
+  const newRunStarted = () => {
+    hud.bestAtStart = progress.data.endlessRecords[sim.difficulty] ?? 0;
+    bestAnnounced = false;
+  };
+  const endTutorial = () => {
+    progress.finishTutorial();
+    newRunStarted();
+  };
   let match: MatchManager | null = null;
   const online = () => !!match?.started;
   const retry = () => continueAfterBreak(() => {
@@ -99,10 +122,12 @@ async function boot() {
   const restartLevel = () => continueAfterBreak(() => {
     hud.show(null);
     touch.setVisible(true);
+    bankDistance();
     if (online()) match!.request('restart');
     else sim.restartLevel();
   });
   const leaveOnline = async () => {
+    bankDistance();
     if (match) await match.leave().catch(() => {});
     match = null;
     netBadge.classList.remove('visible');
@@ -223,6 +248,7 @@ async function boot() {
       resume,
       menu: () => {
         if (match) return void leaveOnline();
+        bankDistance();
         sim.resetToMenu();
         touch.setVisible(false);
         hud.show('screen-title');
@@ -255,11 +281,30 @@ async function boot() {
         progress.save();
       },
       click: () => audio.play('click'),
+      skipTutorial: () => sim.skipTutorial(),
+      replayTutorial: () => {
+        if (online()) return;
+        bankDistance();
+        sim.pause(false);
+        sim.resetToMenu();
+        progress.data.tutorial = 'new';
+        startPlaying();
+      },
+      copyPlaytest: () => {
+        const text = JSON.stringify(log.summary(), null, 2);
+        void navigator.clipboard?.writeText(text).then(
+          () => hud.showToast('PLAYTEST NOTES COPIED'),
+          () => hud.showToast('COULD NOT COPY'),
+        );
+        console.info('[playtest]', text);
+      },
     },
     touch.enabled,
   );
   hud.setMuted(audio.volumes.muted);
   hud.show('screen-title');
+  if (params.has('playtest')) document.getElementById('btn-playtest')!.style.display = 'block';
+  window.addEventListener('pagehide', bankDistance);
   const inviteCode = poki?.getURLParam?.('room') || params.get('room');
   if (inviteCode) {
     hud.show('screen-online');
@@ -316,6 +361,13 @@ async function boot() {
   const ev = sim.events;
   ev.on('grab', ({ playerId }) => playerId === sim.localIndex && audio.play('grab'));
   ev.on('release', ({ playerId, reason }) => (playerId === sim.localIndex || reason === 'grip') && audio.play('release'));
+  ev.on('tutorial', ({ step }) => {
+    if (step === 'done' || step === 'skipped') endTutorial();
+    if (step !== 'approach' && step !== 'skipped') audio.play(step === 'done' ? 'achievement' : 'step');
+  });
+  ev.on('milestone', () => audio.play('milestone'));
+  ev.on('nearMiss', ({ what }) => audio.play(what === 'lorry' ? 'horn_lorry' : what === 'bike' ? 'horn_bike' : 'horn_car'));
+  ev.on('course', () => newRunStarted());
   ev.on('restart', () => {
     if (hud.current === 'screen-fail' || hud.current === 'screen-win') {
       hud.show(null);
@@ -332,7 +384,9 @@ async function boot() {
   ev.on('cookie', () => audio.play('cookie'));
   ev.on('knockback', () => audio.play('bonk'));
   ev.on('slipperHit', () => audio.play('smack'));
-  ev.on('caught', () => {
+  ev.on('caught', ({ practice }) => {
+    audio.play('catch');
+    if (practice) return;
     const a = progress.unlock('hero');
     if (a) {
       hud.queueAchievement(a);
@@ -355,7 +409,7 @@ async function boot() {
     else audio.babble(text);
   });
   ev.on('runOver', (s) => {
-    const { unlocked, newBest } = progress.recordEndless(s, sim.difficulty);
+    const { unlocked, newBest } = progress.recordEndless(s, sim.difficulty, hud.bestAtStart);
     for (const a of unlocked) hud.queueAchievement(a);
     if (unlocked.length) audio.play('achievement');
     if (newBest) hud.showToast(`NEW BEST: ${s.distance} m!`);
@@ -369,10 +423,10 @@ async function boot() {
 
   if (!pokiBuild) {
     // Used by the standalone browser tests.
-    (window as unknown as { __ddg: unknown }).__ddg = { sim, renderer, assets, autopilot, get debug() { return debug; }, progress, audio, get match() { return match; } };
+    (window as unknown as { __ddg: unknown }).__ddg = { sim, renderer, assets, autopilot, get debug() { return debug; }, progress, audio, log, hud, touch, get match() { return match; } };
   }
 
-  const debug = new DebugOverlay(sim);
+  const debug = new DebugOverlay(sim, log);
   let acc = 0;
   let last = performance.now();
   let fpsFrames = 0;
@@ -405,6 +459,7 @@ async function boot() {
       else if (sim.phase === 'playing') pause();
       else if (sim.phase === 'paused') resume();
     }
+    if (input.consume('KeyT') && sim.tutorial && hud.current === null) sim.skipTutorial();
     if (input.consume('KeyR') && (sim.phase === 'playing' || sim.phase === 'failed' || sim.phase === 'falling') && !hud.current?.startsWith('screen-room')) retry();
     if (input.consume('Enter')) {
       if (sim.phase === 'ready' && hud.current === 'screen-title') startPlaying();
@@ -466,12 +521,57 @@ async function boot() {
       const sync = match.isHost() ? `tx ${match.snapsSent}` : `rx ${match.snapsReceived}${match.snapsReceived === 0 ? ' (waiting)' : ''}`;
       netBadge.textContent = `${match.isHost() ? '👑 Host' : '🌐 Online'} · ${peers} player${peers > 1 ? 's' : ''} · room ${match.code}${lat !== null ? ` · ${Math.round(lat)} ms` : ''} · ${sync}`;
     }
+    touch.setCarrying(!!sim.human.handle);
+    dangerSounds(dt);
+    // passing your own record is worth a cheer the moment it happens, once per run
+    if (sim.course === 'endless' && !bestAnnounced && hud.bestAtStart >= 20 && sim.phase === 'playing' && sim.distance > hud.bestAtStart) {
+      bestAnnounced = true;
+      hud.showToast('NEW PERSONAL BEST! 🏅');
+      audio.play('achievement');
+      if (!online()) sim.say('newBest');
+    }
+    renderer.setPortraitRect(hud.portraitRect());
     renderer.render(alpha, dt);
     debug.update(dt, {
       role: match?.started ? (match.isHost() ? 'host' : 'client') : 'offline',
       ping: match?.started && match.hostId && !match.isHost() ? match.transport.latency(match.hostId) : null,
     });
-    hud.update(dt, renderer.worldToScreen(renderer.grandmaHeadWorld), input.isDown('KeyQ') || touch.stabilise);
+    hud.update(dt, renderer.worldToScreen(renderer.grandmaHeadWorld), {
+      steady: input.isDown('KeyQ') || touch.stabilise,
+      yaw: renderer.camYaw,
+      portrait: renderer.portraitLive,
+    });
+  };
+
+  /** Sounds that follow a state rather than an event: slipping grip, the emergency, vehicles bearing down. */
+  let gripTimer = 0;
+  let beatTimer = 0;
+  const honked = new Set<string>();
+  const dangerSounds = (dt: number) => {
+    const live = sim.phase === 'playing' && hud.current === null;
+    gripTimer -= dt;
+    beatTimer -= dt;
+    const me = sim.human;
+    if (live && me.handle && me.grip < T.feedback.lowGrip && gripTimer <= 0) {
+      gripTimer = 1.1;
+      audio.play('gripWarn');
+    }
+    const g = sim.grandma;
+    audio.duck(live && g.emergency);
+    if (live && g.emergency && beatTimer <= 0) {
+      audio.play('heartbeat');
+      beatTimer = 0.32 + 0.35 * Math.min(1, g.emergencyTimer / sim.emergencyWindow); // quickens as time runs out
+    }
+    // a driver hoots when someone is on the crossing in front of them
+    const threats = live && sim.onRoad ? trafficThreats(sim) : [];
+    for (const t of threats) {
+      const key = `${t.what}${t.side}`;
+      if (t.eta < 1.4 && !honked.has(key)) {
+        honked.add(key);
+        audio.play(t.what === 'lorry' ? 'horn_lorry' : t.what === 'bike' ? 'horn_bike' : 'horn_car');
+      }
+    }
+    if (!sim.onRoad) honked.clear();
   };
   requestAnimationFrame(frame);
 

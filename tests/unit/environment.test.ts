@@ -152,7 +152,7 @@ describe('modular placement fits the existing colliders exactly', () => {
     expect(Math.abs(wall.pos[2] + wall.half[2] - hall.z)).toBeLessThan(0.01);
   });
 
-  it('endless: every stall, planter, hurdle, fence, kerb and roadworks barrier is covered by its modules', () => {
+  it('endless: every stall, planter, hurdle and fence is covered by its modules', () => {
     for (const seed of SEEDS) {
       for (const c of chunksOf(seed, 40)) {
         const P = chunkScenery(seed, c).placements;
@@ -160,8 +160,6 @@ describe('modular placement fits the existing colliders exactly', () => {
           if (b.kind === 'stall') covers(P.filter((p) => p.prop === 'stall_counter' && within(p, b, 0.05)), b, 'x', `${seed}/${c.index} ${b.name}`);
           if (b.kind === 'hurdle') covers(P.filter((p) => p.prop === 'knitting_basket' && Math.abs(p.z - b.pos[2]) < 0.01), b, 'x', `${seed}/${c.index} ${b.name}`);
           if (b.kind === 'fence') covers(P.filter((p) => (p.prop === 'picket_fence' || p.prop === 'hedge') && Math.sign(p.x) === Math.sign(b.pos[0]) && Math.abs(p.x) > 9 && within(p, b, 0.6)), b, 'z', `${seed}/${c.index} ${b.name}`);
-          if (/ kerb$/.test(b.name)) covers(P.filter((p) => p.prop === 'kerb' && Math.abs(p.x - b.pos[0]) < 0.01), b, 'z', `${seed}/${c.index} kerb`);
-          if (/ underpass (top|bottom) roof$/.test(b.name)) expect(P.some((p) => p.prop === 'underpass_portal' && p.x === b.pos[0] && p.z === b.pos[2])).toBe(true);
         }
       }
     }

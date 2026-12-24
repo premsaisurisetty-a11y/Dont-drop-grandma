@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import type { MoverMotion } from '../maps/GrandmaHouse';
 
 /**
  * Visual-only side of the traffic: paint colours, wheel spin, suspension bob, rider lean and a soft
@@ -19,46 +18,6 @@ export const VEHICLE_BOX: Record<VehicleModel, [number, number, number]> = {
   lorry: [2.6, 1.15, 1.05],
   bike: [0.95, 0.6, 0.35],
 };
-/**
- * Yaw (about Y) that turns a model whose nose is +X to face a Main Road lane's travel along Z.
- * Crossing traffic (`traffic` motion) is already turned by its physics pose (0 or 180°).
- */
-export function laneYaw(zStart: number, zEnd: number): number {
-  return zEnd < zStart ? Math.PI / 2 : -Math.PI / 2;
-}
-
-/** How deep Main Road vehicles dive at the ends of a lane (must match maps/Movers.ts 'lane'). */
-export const UNDERPASS_DEPTH = 3.2;
-/** Visual cap: the sim dip is steepest right at the mouth, where the vehicle is already mostly hidden. */
-export const MAX_RAMP_PITCH = 0.6;
-
-type LaneMotion = Extract<MoverMotion, { type: 'lane' }>;
-
-/**
- * Height of the underpass ramp below road level at z (0 on the open road, -UNDERPASS_DEPTH at the
- * lane ends inside the tunnels). The same curve the simulation moves the vehicle's centre along.
- */
-export function laneDip(m: LaneMotion, z: number): number {
-  const dir = Math.sign(m.zEnd - m.zStart) || 1;
-  const len = Math.abs(m.zEnd - m.zStart);
-  const u = (z - m.zStart) * dir;
-  const edge = Math.min(u, len - u);
-  const down = m.sink > 0 ? Math.min(1, Math.max(0, 1 - edge / m.sink)) : 0;
-  return -UNDERPASS_DEPTH * down * down;
-}
-
-/**
- * Visual pose of a lane vehicle on the underpass ramp: both axles stand on the ramp, so the body
- * pitches nose-down driving in and nose-up climbing out (visual only; the physics box is the sim's).
- * halfLength = half the vehicle's length; returns the centre height and the pitch (+ = nose up).
- */
-export function laneRampPose(m: LaneMotion, z: number, halfLength: number): { y: number; pitch: number } {
-  const dir = Math.sign(m.zEnd - m.zStart) || 1;
-  const a = halfLength * 0.72; // ≈ half the wheelbase
-  const front = laneDip(m, z + dir * a);
-  const rear = laneDip(m, z - dir * a);
-  return { y: m.y + (front + rear) / 2, pitch: Math.max(-MAX_RAMP_PITCH, Math.min(MAX_RAMP_PITCH, Math.atan2(front - rear, 2 * a))) };
-}
 
 /** Wheel radius (m) of the Blender models: spin = distance / radius. */
 export const WHEEL_RADIUS: Record<VehicleModel, number> = { car: 0.31, lorry: 0.43, bike: 0.29 };

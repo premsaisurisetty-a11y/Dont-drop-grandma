@@ -1,6 +1,7 @@
 import type { RunStats } from '../core/types';
 import type { Volumes } from '../audio/AudioManager';
 import { isDifficulty, type Difficulty } from '../config/difficulty';
+import { cleanSettings, defaultSettings, type Settings } from '../config/settings';
 
 export interface Achievement {
   id: string;
@@ -36,6 +37,9 @@ export interface Progress {
   achievements: string[];
   aiTeammates: number;
   volumes: Volumes;
+  settings: Settings;
+  /** first-run tutorial: still to do, or finished / skipped */
+  tutorial: 'new' | 'done';
 }
 
 const KEY = 'ddg.progress.v1';
@@ -49,7 +53,9 @@ const defaults = (): Progress => ({
   deliveries: 0,
   achievements: [],
   aiTeammates: 1,
+  tutorial: 'new',
   volumes: { master: 0.8, music: 0.6, sfx: 0.9, voice: 0.9, muted: false },
+  settings: defaultSettings(),
 });
 
 /**
@@ -64,8 +70,16 @@ export class ProgressManager {
     this.data = defaults();
     try {
       const raw = localStorage.getItem(KEY);
-      if (raw) this.data = { ...defaults(), ...JSON.parse(raw) };
+      if (raw) {
+        const saved = JSON.parse(raw) as Partial<Progress>;
+        this.data = { ...defaults(), ...saved };
+        // saves from before the tutorial existed: anyone who has clearly played doesn't need it
+        if (saved.tutorial === undefined && ((saved.deliveries ?? 0) > 0 || (saved.achievements?.length ?? 0) > 0 || (saved.totalCookies ?? 0) > 0 || Object.keys(saved.endlessRecords ?? {}).length > 0))
+          this.data.tutorial = 'done';
+        if (this.data.tutorial !== 'done') this.data.tutorial = 'new';
+      }
       this.data.volumes = { ...defaults().volumes, ...this.data.volumes };
+      this.data.settings = cleanSettings(this.data.settings);
       if (!isDifficulty(this.data.difficulty)) this.data.difficulty = 'normal';
       this.data.routeRecords ??= {};
       this.data.endlessRecords ??= {};
@@ -83,6 +97,13 @@ export class ProgressManager {
     }
   }
 
+  /** Restore audio and visual settings without clearing records, awards, or the volumes object reference. */
+  resetSettings(): void {
+    Object.assign(this.data.volumes, defaults().volumes);
+    this.data.settings = defaultSettings();
+    this.save();
+  }
+
   /** Unlocks an achievement; returns it if it is new. */
   unlock(id: string): Achievement | null {
     if (this.data.achievements.includes(id)) return null;
@@ -93,13 +114,27 @@ export class ProgressManager {
     return a;
   }
 
+  finishTutorial(): void {
+    this.data.tutorial = 'done';
+    this.save();
+  }
+
+  /** Endless: keep the best distance even if the run is left early. Returns true if it is a new best. */
+  noteDistance(distance: number, difficulty: Difficulty): boolean {
+    const dist = Math.floor(distance);
+    if (dist <= (this.data.endlessRecords[difficulty] ?? 0)) return false;
+    this.data.endlessRecords[difficulty] = dist;
+    this.save();
+    return true;
+  }
+
   /** Endless: records a finished run; returns new achievements and whether it beat the best distance. */
-  recordEndless(s: RunStats, difficulty: Difficulty): { unlocked: Achievement[]; newBest: boolean; best: number } {
+  recordEndless(s: RunStats, difficulty: Difficulty, bestBefore = this.data.endlessRecords[difficulty] ?? 0): { unlocked: Achievement[]; newBest: boolean; best: number } {
     const d = this.data;
     const dist = s.distance ?? 0;
     d.totalCookies += s.cookies;
     const prev = d.endlessRecords[difficulty] ?? 0;
-    const newBest = dist > prev;
+    const newBest = dist > bestBefore;
     d.endlessRecords[difficulty] = Math.max(prev, dist);
     const ids: string[] = [];
     if (dist >= 500) ids.push('marathon');

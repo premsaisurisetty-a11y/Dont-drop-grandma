@@ -16,16 +16,6 @@ export function moverPose(def: MoverDef, t: number, trafficScale = 1): { p: Vec3
         v: { x: m.direction * speed, y: 0, z: 0 },
       };
     }
-    case 'lane': {
-      const len = Math.abs(m.zEnd - m.zStart);
-      const dir = Math.sign(m.zEnd - m.zStart) || 1;
-      const speed = m.speed * trafficScale;
-      const s = (((t * speed + m.phase) % m.loop) + m.loop) % m.loop;
-      if (s >= len) return { p: { x: m.x, y: -6, z: m.zEnd }, q: id, v: { x: 0, y: 0, z: 0 } }; // parked out of sight
-      const edge = Math.min(s, len - s);
-      const down = m.sink > 0 ? Math.max(0, 1 - edge / m.sink) : 0; // 1 = fully inside the underpass
-      return { p: { x: m.x, y: m.y - 3.2 * down * down, z: m.zStart + dir * s }, q: id, v: { x: 0, y: 0, z: dir * speed } };
-    }
     case 'sweepX': {
       const a = t * m.omega + (m.phase ?? 0);
       return { p: { x: m.amp * Math.sin(a), y: m.y, z: m.z }, q: id, v: { x: m.amp * m.omega * Math.cos(a), y: 0, z: 0 } };
@@ -67,23 +57,6 @@ export function crossingGap(road: Road, time: number, scale: number): number {
     if (travel >= enter && travel <= exit) return 0;
     return ((travel < enter ? enter : enter + motion.length) - travel) / speed;
   }));
-}
-
-/**
- * Seconds until any vehicle in `lane` overlaps the stretch of road z ∈ [zLo, zHi] (0 = it is there now).
- * Lane vehicles carry world-aligned boxes: half X = width, half Z = length.
- */
-export function laneGap(vehicles: MoverDef[], zLo: number, zHi: number, time: number, scale: number, horizon = 14): number {
-  let best = horizon;
-  for (const v of vehicles) {
-    if (v.motion.type !== 'lane' || !('box' in v.shape)) continue;
-    const half = v.shape.box[2];
-    for (let dt = 0; dt < best; dt += 0.1) {
-      const p = moverPose(v, time + dt, scale).p;
-      if (p.y > -1 && p.z + half > zLo && p.z - half < zHi) { best = dt; break; }
-    }
-  }
-  return best;
 }
 
 /** 0..1 how open a door is right now (for the autopilot and HUD). */

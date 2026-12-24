@@ -1,4 +1,5 @@
 import type { Simulation } from '../sim/Simulation';
+import type { PlaytestLog } from '../dev/PlaytestLog';
 
 export interface DebugInfo {
   ping: number | null;
@@ -18,7 +19,7 @@ export class DebugOverlay {
   private worstMs = 0;
   visible: boolean;
 
-  constructor(private sim: Simulation) {
+  constructor(private sim: Simulation, private log?: PlaytestLog) {
     this.visible = new URLSearchParams(location.search).has('debug');
     this.el.id = 'debug-overlay';
     this.el.style.display = this.visible ? 'block' : 'none';
@@ -50,6 +51,8 @@ export class DebugOverlay {
       `distance ${Math.floor(s.distance)} m · drops ${s.drops}`,
       `net ${info.role}${info.ping !== null ? ` · ping ${Math.round(info.ping)} ms` : ''}`,
     ];
+    const L = this.log;
+    if (L) lines.push(`grab ${L.firstGrab ?? '–'} s · checkpoint ${L.firstCheckpoint ?? '–'} s · falls ${L.drops.map((d) => d.cause + (d.missedCatch ? '*' : '')).join(', ') || 'none'}`);
     this.el.textContent = lines.join('\n');
   }
 

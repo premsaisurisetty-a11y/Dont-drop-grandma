@@ -13,9 +13,9 @@
 
     <!-- HUD -->
     <div id="hud">
-      <div id="rage" class="panel">
-        <span id="rage-face">😊</span>
-        <div class="col">
+      <div id="rage">
+        <div id="rage-face" aria-hidden="true"><span id="rage-emoji">😊</span></div>
+        <div class="panel col">
           <span class="label">GRANDMA RAGE</span>
           <div class="bar"><div id="rage-fill"></div></div>
         </div>
@@ -23,7 +23,7 @@
       <div id="top-center" class="panel">
         <div class="top-row"><span id="timer">0:00.0</span><span id="distance"></span><span id="lives"></span><span id="cookie-count">🍪 0/8</span></div>
         <div id="progress"><div id="progress-fill"></div><span id="progress-door">🚪</span></div>
-        <div id="room-name"></div>
+        <div class="under-row"><span id="room-name"></span><span id="best"></span></div>
       </div>
       <div id="right-col">
         <div class="panel balance-panel">
@@ -33,9 +33,12 @@
         <div id="grips" class="panel"></div>
         <button id="btn-mute" class="icon-btn" aria-label="Mute">🔊</button>
       </div>
-      <div id="surprise" class="panel"></div>
+      <div id="surprise" class="panel"><span id="surprise-text"></span><div class="bar"><div id="surprise-bar"></div></div></div>
+      <div id="traffic-left" class="traffic"></div>
+      <div id="traffic-right" class="traffic"></div>
+      <div id="tutorial"><span id="tutorial-dots"></span><button id="btn-skip-tutorial">Skip tutorial <kbd>T</kbd></button></div>
       <div id="prompt" role="status" aria-live="polite"></div>
-      <div id="emergency"><div class="title">GRANDMA IS SLIPPING!</div><div class="sub">HOLD Q / STEADY AND LEVEL THE CHAIR</div><div class="bar"><div id="emergency-bar"></div></div></div>
+      <div id="emergency"><div class="title">SHE’S SLIPPING!</div><div class="bar"><div id="emergency-bar"></div></div><div class="needs"><span id="need-steady"></span><span id="need-level"></span></div></div>
       <div id="tantrum-banner">SLIPPER TANTRUM!</div>
       <div id="toast"></div>
       <div id="achieve-toast"></div>
@@ -143,6 +146,7 @@
       <div class="card">
         <div class="fail-emoji">👵💨</div>
         <div id="fail-msg" class="headline">DELIVERY UNSUCCESSFUL!</div>
+        <div id="fail-why"><b id="fail-cause"></b><span id="fail-detail"></span><span id="fail-tip"></span></div>
         <div id="fail-stats" class="fail-stats"></div>
         <button id="btn-retry" class="btn big">RETRY FROM CHECKPOINT <small>[R]</small></button>
         <button id="btn-restart-fail" class="btn">Restart level</button>
@@ -177,6 +181,8 @@
         </div>
         <button id="btn-resume" class="btn big">RESUME</button>
         <button id="btn-pause-restart" class="btn">Restart level</button>
+        <button id="btn-tutorial" class="btn small-btn">Replay tutorial</button>
+        <button id="btn-playtest" class="btn small-btn">📋 Copy playtest notes</button>
         <button id="btn-pause-menu" class="btn">Main menu</button>
       </div>
     </div>

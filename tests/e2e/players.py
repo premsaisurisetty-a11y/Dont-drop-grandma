@@ -11,6 +11,7 @@ builds; draw calls / triangles with all four carriers + Grandma + chair.
 """
 import functools, http.server, json, os, socketserver, sys, threading, time
 from playwright.sync_api import sync_playwright
+from returning import RETURNING, pick  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
 
 HERE = os.path.dirname(__file__)
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -81,7 +82,7 @@ HANDS = """() => { const r = window.__ddg.renderer, s = window.__ddg.sim, V = r.
 def start(page, url, route=None, team=None, tap=False):
     page.goto(url)
     page.wait_for_function('window.__ddg !== undefined', timeout=60000)
-    if route: page.select_option('#route', route)
+    if route: pick(page, 'route', route)
     if team: (page.tap if tap else page.click)(f'#team-chips .chip[data-ai="{team}"]')
     (page.tap if tap else page.click)('#btn-play')
     page.wait_for_function("window.__ddg.sim.phase === 'playing'", timeout=20000)
@@ -112,9 +113,11 @@ with sync_playwright() as p:
     def page_for(video=False, **kw):
         if video and VIDEO:
             ctx = browser.new_context(record_video_dir=VIDEO, record_video_size=kw.get('viewport', {'width': 1280, 'height': 720}), **kw)
+            ctx.add_init_script(RETURNING)
             pg = ctx.new_page()
         else:
             pg = browser.new_page(**kw)
+            pg.add_init_script(RETURNING)
         pg.on('pageerror', lambda e: errors.append(str(e)))
         return pg
 
@@ -245,7 +248,7 @@ with sync_playwright() as p:
     pg.route('**/carrier_anims-*.glb', lambda route: route.abort())
     pg.goto('http://127.0.0.1:4191/index.html')
     pg.wait_for_function('window.__ddg !== undefined', timeout=60000)
-    pg.select_option('#route', 'endless'); pg.click('#btn-play')
+    pick(pg, 'route', 'endless'); pg.click('#btn-play')
     pg.wait_for_function("window.__ddg.sim.phase === 'playing'", timeout=20000)
     pg.wait_for_timeout(800)
     info = pg.evaluate(INFO)
@@ -308,6 +311,7 @@ with sync_playwright() as p:
 
     print('# Online multiplayer + bot replacement')
     ctx = browser.new_context(viewport={'width': 960, 'height': 540})
+    ctx.add_init_script(RETURNING)
     A, B = ctx.new_page(), ctx.new_page()
     for x in (A, B): x.on('pageerror', lambda e: errors.append(str(e)))
     A.goto('http://127.0.0.1:4191/index.html?net=local')

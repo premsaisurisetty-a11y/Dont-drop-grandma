@@ -248,6 +248,8 @@ export class AssetManager {
     inst.mixer?.stopAllAction();
     if (inst.mixer) inst.mixer.uncacheRoot(inst.object);
     inst.object.removeFromParent();
+    // a cloned character has its own skeleton, whose bone texture lives on the GPU and is nobody else's
+    inst.object.traverse((o) => (o as THREE.SkinnedMesh).isSkinnedMesh && (o as THREE.SkinnedMesh).skeleton.dispose());
     if (inst.fallback) disposeObject(inst.object);
   }
 

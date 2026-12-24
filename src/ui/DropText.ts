@@ -1,0 +1,48 @@
+import type { DropCause, DropInfo } from '../sim/DropCause';
+
+/** Turns the simulation's drop cause into one clear line and one thing to try. Pure text. */
+const THING: Record<string, string> = {
+  car: 'a car', lorry: 'a lorry', bike: 'a motorbike',
+  truck: 'the toy truck', ball: 'a beach ball', lamp: 'the swinging lamp', door: 'the sliding doors',
+};
+const SURPRISE: Record<string, string> = { sneeze: 'a sneeze', shift: 'Grandma shifting her weight', reach: 'Grandma reaching for a cookie', doze: 'Grandma dozing off', look: 'Grandma looking round' };
+
+/** Collider names → words. Unknown names stay generic rather than guessing. */
+export function obstacleName(name = ''): string {
+  const n = name.toLowerCase();
+  for (const k of ['sofa', 'shelf', 'counter', 'planter', 'stall', 'basket', 'ramp']) if (n.includes(k)) return k === 'basket' ? 'the baskets' : `the ${k}`;
+  if (n.includes('landing')) return 'the ramp';
+  if (n.includes('boundary')) return 'the fence';
+  if (n.includes('wall') || n.startsWith('part') || n.includes('hall')) return 'a wall';
+  return 'something';
+}
+
+export interface DropText {
+  title: string;
+  detail: string;
+  tip: string;
+}
+
+export function describeDrop(d: DropInfo, nameOf: (id: number) => string, localId: number, touch: boolean): DropText {
+  const steady = touch ? 'STEADY' : 'Q';
+  const you = d.playerId === localId;
+  const who = d.playerId === undefined ? 'Someone' : you ? 'You' : nameOf(d.playerId);
+  const their = you ? 'your' : 'their';
+  const thing = THING[d.what ?? ''] ?? 'something';
+  const hit = d.playerId === undefined ? `The chair was hit by ${thing}` : `${who} ${you ? 'were' : 'was'} hit by ${thing}`;
+  const C: Record<DropCause, [string, string, string]> = {
+    traffic: ['Hit by traffic', `${hit}.`, 'Wait behind the line until the light turns green.'],
+    hazard: [`Hit by ${thing}`, `${hit}.`, 'Watch it swing past, then go straight after it.'],
+    collision: ['Lost balance after a collision', `The chair bumped into ${obstacleName(d.what)}.`, 'Slow down and leave more room for the poles.'],
+    lostGrip: ['Lost grip', `${who} lost ${their} grip on the handle.`, `Walk instead of sprinting; hold ${steady} to get grip back.`],
+    letGo: ['Let go of the chair', `${who} let go of the handle.`, 'Keep hold until she is safely down.'],
+    tantrum: ['Slipper tantrum', 'Grandma got so cross she shook the chair.', 'Smooth carrying and cookies keep her calm.'],
+    surprise: ['Caught by surprise', `It was ${SURPRISE[d.what ?? ''] ?? 'a sudden movement'}.`, `Hold ${steady} as soon as the warning shows.`],
+    jump: ['Tipped by a jump', 'The chair tilted as the team jumped.', `Jump straight on, then hold ${steady} to land level.`],
+    sprint: ['Tilted too far while sprinting', 'The chair leaned over at full speed.', 'Ease off before you turn.'],
+    tilt: ['Chair tilted too far', `It leaned ${d.tilt}° before she slid off.`, `Hold ${steady} when the arrow on the floor appears.`],
+  };
+  const [title, detail, tip] = C[d.cause];
+  if (!d.missedCatch) return { title, detail, tip };
+  return { title: 'Missed the emergency catch', detail: `${detail} The chair wasn’t level in time to save her.`, tip: `Hold ${steady} and stand still until she sits back.` };
+}

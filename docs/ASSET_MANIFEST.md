@@ -229,13 +229,7 @@ when a bot takes over a slot, in solo and online play.
 | `bike` (+ rider) | `makeBike(colour)` | (0.95, 0.60, 0.35) | 1.90 × 1.20 × 0.70 (rider's head may rise to ~1.65 m) |
 | `toy_truck` | `makeTruck(half)` | from the level (living room: 0.9 × 0.45 × 0.55) | author at 1 × 1 × 1 m, scaled to the box |
 
-Body paint goes on a material named `DDG_VehiclePaint` (white in the file, tinted per vehicle by the game). On Main Road lanes the
-renderer turns vehicles to drive along Z; never bake that rotation into the model.
-
-**Main Road underpasses (visual only).** Lane vehicles dip 3.2 m inside each portal (`moverPose`, unchanged). The renderer cuts the
-flat ground under each portal roof and builds a ramp, side walls and a dark tunnel mouth (`src/rendering/Underpass.ts`) following the
-same curve (`laneDip`), and pitches vehicles along it (`laneRampPose`, capped at 0.6 rad). Ground colliders are unchanged, so a
-player who walks into a portal stands on the old ground level above the ramp.
+Body paint goes on a material named `DDG_VehiclePaint` (white in the file, tinted per vehicle by the game). Never bake a travel rotation into the model.
 
 #### Built: `car`, `lorry`, `bike` ✅ (`src/assets/models/vehicles/<id>.glb`; `makeCar/makeLorry/makeBike` stay as fallbacks)
 
@@ -280,7 +274,7 @@ the GLBs with it.
 | Kit | Props | Triangles | GLB raw / gzip | Contents |
 |---|---|---|---|---|
 | `env_house` | 26 | 6,836 | 86.5 KB / 36.9 KB | sofa seat + arm modules, armchair, coffee/side tables, bookcase module + tall bookcase, clock, plant, floor lamp, window with curtains, kitchen cabinet/sink/stove modules, fridge, wall cabinet, counter clutter (kettle, jars, cookie jar), bar stool, dining table + chair, knitting-basket hurdle module, door post + lintel, coat rack, shoe rack, umbrella stand |
-| `env_street` | 13 | 1,880 | 29.5 KB / 11.5 KB | road dash, crossing stripe, kerb, footpath slab, signal pole + head (the game keeps the live bulb), streetlight, bollard, traffic barrier, cone, roadworks barricade, underpass portal, bin, hydrant |
+| `env_street` | 13 | 1,880 | 29.5 KB / 11.5 KB | road dash, crossing stripe, kerb, footpath slab, signal pole + head (the game keeps the live bulb), streetlight, bollard, traffic barrier, cone, roadworks barricade, underpass portal (unused since the Main Road was removed), bin, hydrant |
 | `env_town` | 28 | 8,734 | 104.0 KB / 38.2 KB | cottage + two-storey house (tinted), shopfront with striped awning (tinted), **Bingo Hall**, picket fence, hedge, round + tall trees, bush, flower bed, planter box + plants, bench, mailbox, lamp post, fountain (with a rubber duck), picnic table, garden gnome (holding a bingo dabber), market stall counter/canopy/post modules, flowers/cookies/veg goods, produce crate, bunting, beach hut, parasol |
 | `env_signs` | 14 | 756 | 63.0 KB / 37.2 KB | everything that uses the sign texture, so it downloads once: 5 paintings, 3 road signs ("SLOW – grannies crossing", BINGO →, "ROADWORKS – mind the hole, dear"), 5 original shop signs (Crumbs & Co. bakery, Mr Turnip's veg, Petal Pushers, Knit Happens, Tea & Gossip) and the Bingo Hall marquee + posters |
 | **Total** | **81** | **18,206** | **283 KB / 124 KB** | |
@@ -442,7 +436,7 @@ including shadows and the level, versus 263–321 calls and 73–75 k triangles 
 carriers. Each carrier is one skinned mesh = 3 draw calls (+2 for its floor marker). Frame times
 were measured with software rendering (SwiftShader, no GPU) and are not representative of devices.
 
-### Measured cost: Main Road with Blender vehicles (+ Grandma, chair, four carriers)
+### Measured cost: Main Road with Blender vehicles (+ Grandma, chair, four carriers) — Main Road since removed from Endless
 
 Same Endless seed and view, three vehicles on screen, headless Chromium with software rendering:
 

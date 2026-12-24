@@ -10,6 +10,7 @@ with each other, they say nothing about real phones or laptops.
 """
 import functools, http.server, json, os, socketserver, sys, threading, time
 from playwright.sync_api import sync_playwright
+from returning import RETURNING, pick  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
 
 HERE = os.path.dirname(__file__)
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -70,11 +71,12 @@ with sync_playwright() as p:
     browser = p.chromium.launch(executable_path='/usr/bin/google-chrome', headless=True,
                                 args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--js-flags=--expose-gc', '--enable-precise-memory-info'])
     ctx = browser.new_context(viewport={'width': 1280, 'height': 720})
+    ctx.add_init_script(RETURNING)
     pg = ctx.new_page()
     pg.on('pageerror', lambda e: errors.append(str(e)))
     pg.goto(f'http://127.0.0.1:{PORT}/index.html')
     pg.wait_for_function('window.__ddg !== undefined', timeout=60000)
-    pg.select_option('#route', 'story')
+    pick(pg, 'route', 'story')
     pg.wait_for_timeout(300)
     pg.click('#btn-play')
     pg.wait_for_timeout(1200)
@@ -100,15 +102,15 @@ with sync_playwright() as p:
         endless[f'chunk{n}'] = pg.evaluate(STATS)
         shot(pg, f'env_endless_chunk{n}')
         print(f'   chunk {n:3d}', endless[f'chunk{n}'])
-    # main road view
-    mr = pg.evaluate("""() => { const s = window.__ddg.sim; for (let n = 2; n < 80; n++) { s.streamCourse(6 - n * 24 - 3);
-        const c = s.chunks.get(n); if (c && c.mainRoads.length) return n } return null }""")
-    if mr is not None:
-        pg.evaluate(ENDLESS_AT, mr)
+    # road crossing view
+    rc = pg.evaluate("""() => { const s = window.__ddg.sim; for (let n = 2; n < 80; n++) { s.streamCourse(6 - n * 24 - 3);
+        const c = s.chunks.get(n); if (c && c.roads.length) return n } return null }""")
+    if rc is not None:
+        pg.evaluate(ENDLESS_AT, rc)
         pg.wait_for_timeout(1600)
-        endless['mainroad'] = pg.evaluate(STATS)
-        shot(pg, 'env_endless_mainroad')
-        print('   main road', endless['mainroad'])
+        endless['crossing'] = pg.evaluate(STATS)
+        shot(pg, 'env_endless_crossing')
+        print('   crossing', endless['crossing'])
     long = []
     for n in range(10, 131, 4):
         pg.evaluate(ENDLESS_AT, n)
@@ -136,13 +138,14 @@ with sync_playwright() as p:
 
         def page_for(**kw):
             pg = browser.new_page(**kw)
+            pg.add_init_script(RETURNING)
             pg.on('pageerror', lambda e: errors.append(str(e)))
             return pg
 
         def start(pg, url, route):
             pg.goto(url)
             pg.wait_for_function('window.__ddg !== undefined', timeout=60000)
-            pg.select_option('#route', route)
+            pick(pg, 'route', route)
             pg.wait_for_timeout(300)
             pg.click('#btn-play')
             pg.wait_for_timeout(1500)
@@ -191,6 +194,7 @@ with sync_playwright() as p:
 
         print('# Online multiplayer: host and client build the same Endless scenery')
         ctx = browser.new_context(viewport={'width': 960, 'height': 540})
+        ctx.add_init_script(RETURNING)
         A, B = ctx.new_page(), ctx.new_page()
         for x in (A, B): x.on('pageerror', lambda e: errors.append(str(e)))
         A.goto(f'http://127.0.0.1:{PORT}/index.html?net=local')
@@ -200,7 +204,7 @@ with sync_playwright() as p:
         code = A.inner_text('#room-code').strip().lower()
         B.goto(f'http://127.0.0.1:{PORT}/index.html?net=local&room={code}')
         B.wait_for_function("window.__ddg && window.__ddg.match && window.__ddg.match.slots.length === 2", timeout=20000)
-        A.select_option('#room-route', 'endless')
+        pick(A, 'room-route', 'endless')
         B.wait_for_function("window.__ddg.sim.course === 'endless'", timeout=10000)
         B.click('#btn-ready')
         A.wait_for_function("!document.getElementById('btn-start').disabled", timeout=10000)

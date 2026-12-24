@@ -21,7 +21,13 @@ import { moverPose } from '../maps/Movers';
 import type { MoverDef } from '../maps/GrandmaHouse';
 import { DIFFICULTIES, type Difficulty } from '../config/difficulty';
 import { GrandmaSurprises } from '../grandma/GrandmaSurprises';
-import { ENDLESS_LEVEL, ENDLESS_LIVES, LOOK_AHEAD, LOOK_BEHIND, chunkAt, distanceAt, generateChunk, type ChunkDef } from '../maps/Endless';
+import {
+  ENDLESS_LEVEL, ENDLESS_LIVES, ENDLESS_TUTORIAL, LOOK_AHEAD, LOOK_BEHIND, TUTORIAL_CHUNKS,
+  chunkAt, distanceAt, generateChunk, nextMilestone, tutorialChunk, type ChunkDef,
+} from '../maps/Endless';
+import { ROAD_HALF_WIDTH } from '../maps/Neighborhood';
+import { DropTracker, type DropInfo } from './DropCause';
+import { Tutorial } from './Tutorial';
 
 export type CourseMode = 'story' | 'endless';
 
@@ -54,7 +60,9 @@ export interface SimPlayer {
   stretch: number;
   input: PlayerInput;
   facing: number; // yaw for visuals
-  velHistory: { t: number; x: number; z: number; jumped: boolean }[];
+  /** why this player last lost a handle (null while holding one) */
+  lastRelease: ReleaseReason | null;
+  velHistory: { t: number; x: number; z: number; jumped: boolean; steady: boolean }[];
 }
 
 export interface MoverRuntime {
@@ -165,7 +173,22 @@ export class Simulation {
   difficulty: Difficulty = 'normal';
 
   get trafficScale(): number { return DIFFICULTIES[this.difficulty].traffic; }
-  get emergencyWindow(): number { return T.balance.emergencyWindow * DIFFICULTIES[this.difficulty].recovery; }
+  get emergencyWindow(): number { return this.practice ? T.onboarding.practiceWindow : T.balance.emergencyWindow * this.rules.recovery; }
+  /** Current difficulty rules; the tutorial is always as forgiving as Easy. */
+  get rules(): (typeof DIFFICULTIES)[Difficulty] { return DIFFICULTIES[this.tutorial ? 'easy' : this.difficulty]; }
+
+  /** First-run tutorial (solo only); null when not running. */
+  tutorial: Tutorial | null = null;
+  /** The current emergency is the tutorial's practice slip: missing it costs nothing. */
+  practice = false;
+  private tutorialMap = false;
+  /** Why Grandma was last dropped (clients get it from the host). */
+  lastDrop: DropInfo | null = null;
+  private causes = new DropTracker();
+  private closest = new Map<MoverRuntime, number>();
+  private nearMissTimer = 0;
+  private lastKnock = -Infinity;
+  private sprintTime = 0;
 
   tick = 0;
   time = 0; // run timer (only advances while playing)
@@ -302,7 +325,9 @@ export class Simulation {
    * Switch between the hand-built route and endless mode (also used to start a new endless run
    * with a fresh seed). Removes every level body and rebuilds. Players and the chair are kept.
    */
-  setCourse(mode: CourseMode, seed = this.seed): void {
+  setCourse(mode: CourseMode, seed = this.seed, tutorialMap = false): void {
+    this.tutorialMap = tutorialMap;
+    this.closest.clear();
     for (const idx of [...this.chunkBodies.keys()]) this.removeContent(idx);
     this.chunks.clear();
     this.seenCheckpoints.clear();
@@ -329,6 +354,10 @@ export class Simulation {
     this.events.emit('course', { mode, seed: this.seed });
   }
 
+  private chunkFor(idx: number): ChunkDef {
+    return this.tutorialMap && idx < TUTORIAL_CHUNKS ? tutorialChunk(this.seed, idx) : generateChunk(this.seed, idx);
+  }
+
   /**
    * Endless: keep chunks [current - LOOK_BEHIND, current + LOOK_AHEAD] loaded around `z`.
    * Pure function of (seed, chunk index), so clients call it too and get the same world.
@@ -347,17 +376,26 @@ export class Simulation {
       }
     for (let idx = lo; idx <= hi; idx++) {
       if (this.chunks.has(idx)) continue;
-      const c = generateChunk(this.seed, idx);
+      const c = this.chunkFor(idx);
       this.chunks.set(idx, c);
       this.addContent(idx, c.boxes, c.movers);
       for (const k of c.cookies) this.cookies.push({ ...k, taken: false, chunk: idx });
-      if (c.checkpoint && !this.seenCheckpoints.has(idx)) {
-        this.seenCheckpoints.add(idx);
-        this.level.checkpoints.push(c.checkpoint);
-        this.level.checkpoints.sort((a, b) => b.z - a.z);
-      }
       changed = true;
     }
+    // Checkpoints stay contiguous (index k = chunk k + 1) even if this sim skipped chunks, e.g. a
+    // client mirroring a host that jumped ahead: after a host migration its checkpoint index must
+    // still point at the same checkpoint the old host meant.
+    let added = false;
+    for (let idx = 1; idx <= hi; idx++) {
+      if (this.seenCheckpoints.has(idx)) continue;
+      const cp = (this.chunks.get(idx) ?? this.chunkFor(idx)).checkpoint;
+      this.seenCheckpoints.add(idx);
+      if (cp) {
+        this.level.checkpoints.push(cp);
+        added = true;
+      }
+    }
+    if (added) this.level.checkpoints.sort((a, b) => b.z - a.z);
     if (changed) {
       const loaded = [...this.chunks.values()];
       this.level.hurdles = loaded.flatMap((c) => c.hurdles);
@@ -482,6 +520,7 @@ export class Simulation {
       stretch: 0,
       input: emptyInput(),
       facing: 0,
+      lastRelease: null,
       velHistory: [],
     };
   }
@@ -545,6 +584,7 @@ export class Simulation {
 
   private attach(p: SimPlayer, id: HandleId): void {
     p.handle = id;
+    p.lastRelease = null;
     p.grip = Math.max(p.grip, T.grip.regrab);
     this.events.emit('grab', { playerId: p.id, handle: id });
     if (!p.isAI) this.say('grabbed');
@@ -554,6 +594,17 @@ export class Simulation {
     if (!p.handle) return;
     p.handle = null;
     p.regrabLock = reason === 'manual' ? 0.15 : T.player.regrabLockout;
+    p.lastRelease = reason;
+    if (this.phase === 'playing') {
+      if (reason === 'grip' || reason === 'stretch') {
+        // a handle torn away because the chair just hit something: the bump is the reason, not the hand
+        const why = this.causes.current(this.realTime);
+        if (why.cause === 'collision') this.causes.note('collision', this.realTime, { what: why.what });
+        else this.causes.note('lostGrip', this.realTime, { playerId: p.id });
+      }
+      // when bots put the chair down because the player did, the player's release stays the reason
+      else if (reason === 'manual' && this.causes.current(this.realTime).cause !== 'letGo') this.causes.note('letGo', this.realTime, { playerId: p.id });
+    }
     this.events.emit('release', { playerId: p.id, reason });
     if (reason === 'grip' || reason === 'stretch') this.say('gripLost');
   }
@@ -603,6 +654,7 @@ export class Simulation {
       p.facing = 0;
       if (carried) this.attach(p, order[i]!);
     });
+    this.liftedFor = carried ? T.carry.liftOff : 0;
     for (const t of [this.chairTrack, ...this.players.map((p) => p.track)]) {
       t.p = copyV(t.body.translation());
       t.q = copyQ(t.body.rotation());
@@ -615,6 +667,10 @@ export class Simulation {
   restartFromCheckpoint(line: DialogueKey = 'restart'): void {
     if (this.runOver) return this.restartLevel(line);
     const g = this.grandma;
+    this.causes.reset();
+    this.closest.clear();
+    this.practice = false;
+    this.sprintTime = 0;
     if (g.body) {
       this.world.removeRigidBody(g.body);
       g.body = null;
@@ -642,6 +698,7 @@ export class Simulation {
 
   /** Back to the title screen: fresh run, chair resting on the floor. */
   resetToMenu(): void {
+    this.tutorial = null;
     this.restartLevel();
     this.placeAtStart(false);
     this.grandma.line = '';
@@ -664,7 +721,65 @@ export class Simulation {
     this.resetCookies();
     this.tiltSum = 0;
     this.tiltSamples = 0;
+    this.lastDrop = null;
     this.restartFromCheckpoint(line);
+    if (this.tutorial) {
+      this.beginTutorial();
+      this.phase = 'playing';
+    }
+  }
+
+  // ───────────────────────────── tutorial ─────────────────────────────
+
+  /**
+   * Set up the first-run tutorial at the start of the current route (call before start()).
+   * Same game, same physics: you begin a few steps from your handle, and Endless lays out its
+   * first two chunks by hand.
+   */
+  beginTutorial(): void {
+    if (this.remote) return;
+    const endless = this.course === 'endless';
+    this.checkpointIndex = -1;
+    if (endless) this.setCourse('endless', this.seed, true);
+    this.placeAtStart(false);
+    const me = this.human;
+    const spot = this.standSpot('RL');
+    spot.z = Math.min(spot.z + T.onboarding.spawnBehind, 3.4); // stay clear of the living-room wall
+    spot.x -= 1.1;
+    me.body.setTranslation(spot, true);
+    me.track.p = copyV(spot);
+    me.track.prevP = copyV(spot);
+    this.tutorial = new Tutorial(this, endless ? ENDLESS_TUTORIAL : { turnZ: -9.4, obstacleZ: -16, clearZ: this.level.livingRoom.truckClearZ });
+    this.events.emit('tutorial', { step: 'approach' });
+  }
+
+  /** The player chose to skip: carry on with the run from here. */
+  skipTutorial(): void {
+    if (!this.tutorial) return;
+    this.endPractice();
+    this.tutorial = null;
+    this.events.emit('tutorial', { step: 'skipped' });
+  }
+
+  /** Tutorial: Grandma starts sliding on purpose, with plenty of time and nothing at stake. */
+  practiceSlip(): void {
+    const g = this.grandma;
+    if (this.phase !== 'playing' || g.emergency || g.fallen) return;
+    this.practice = true;
+    g.slip = 1;
+    g.emergency = true;
+    g.emergencyTimer = this.emergencyWindow;
+    this.chair.applyTorqueImpulse(rotate(this.chair.rotation(), v3(0, 0, -T.onboarding.practiceTilt)), true);
+    this.events.emit('emergency', { window: this.emergencyWindow });
+    this.say('practice');
+  }
+
+  private endPractice(): void {
+    if (!this.practice) return;
+    this.practice = false;
+    this.grandma.emergency = false;
+    this.grandma.slip = Math.min(this.grandma.slip, 0.3);
+    this.causes.reset();
   }
 
   // ───────────────────────────── step ─────────────────────────────
@@ -752,7 +867,12 @@ export class Simulation {
       mx /= len;
       mz /= len;
     }
-    const speed = inp.sprint ? P.sprintSpeed : P.walkSpeed;
+    let speed: number = inp.sprint ? P.sprintSpeed : P.walkSpeed;
+    // dragging a chair that still stands on two legs tips it over: wait for the lift, then go
+    if (p.handle && this.players.length > 1) {
+      const up = this.carriers().length < 2 ? 0 : Math.min(1, this.liftedFor / T.carry.liftOff);
+      speed *= T.carry.aloneSpeed + (1 - T.carry.aloneSpeed) * up;
+    }
     let tx = mx * speed;
     let tz = mz * speed;
     const intentX = tx;
@@ -781,6 +901,7 @@ export class Simulation {
       if (inp.jump && p.onGround && p.jumpTimer <= 0) {
         vy = P.jumpVelocity;
         p.jumpTimer = P.jumpCooldown;
+        if (p.handle) this.causes.note('jump', this.realTime, { playerId: p.id });
         p.onGround = false;
       }
     }
@@ -791,7 +912,7 @@ export class Simulation {
       const pos = p.body.translation();
       p.facing = Math.atan2(-(c.x - pos.x), -(c.z - pos.z));
     }
-    p.velHistory.push({ t: this.realTime, x: intentX, z: intentZ, jumped: inp.jump && vy === P.jumpVelocity });
+    p.velHistory.push({ t: this.realTime, x: intentX, z: intentZ, jumped: inp.jump && vy === P.jumpVelocity, steady: inp.stabilise });
     if (p.velHistory.length > 60) p.velHistory.shift();
   }
 
@@ -818,7 +939,8 @@ export class Simulation {
       const fx = (C.kH * (tgt.x - h.x) - C.cH * (vh.x - vp.x)) * scale;
       const fz = (C.kH * (tgt.z - h.z) - C.cH * (vh.z - vp.z)) * scale;
       const fy = (C.kV * (tgt.y - h.y) - C.cV * (vh.y - vp.y)) * scale + lift;
-      chair.addForceAtPoint({ x: fx, y: fy, z: fz }, h, true);
+      chair.addForceAtPoint({ x: 0, y: fy, z: 0 }, h, true);
+      chair.addForceAtPoint({ x: fx, y: 0, z: fz }, { x: h.x, y: h.y + C.armLift, z: h.z }, true);
       p.stretch = Math.hypot(tgt.x - h.x, tgt.y - h.y, tgt.z - h.z);
     }
     // self-levelling: carriers instinctively keep Grandma upright; Q makes them try harder
@@ -893,8 +1015,59 @@ export class Simulation {
     return Math.sign((best.x - c.x) * right.x + (best.z - c.z) * right.z) || 1;
   }
 
-  private knockPlayer(p: SimPlayer, dirX: number, dirZ: number): void {
+  private isVehicle(m: MoverRuntime): boolean {
+    return m.def.motion.type === 'traffic';
+  }
+
+  private noteMover(m: MoverRuntime, playerId?: number): void {
+    this.causes.note(this.isVehicle(m) ? 'traffic' : 'hazard', this.realTime, { what: m.def.model, ...(playerId === undefined ? {} : { playerId }) });
+  }
+
+  /** Is the chair (centre) on a road? Surprises wait, and near misses count. */
+  get onRoad(): boolean {
+    const z = this.chairTrack.p.z;
+    return this.level.roads.some((r) => Math.abs(z - r.z) < ROAD_HALF_WIDTH);
+  }
+
+  /** A vehicle that passes very close to the team without touching anyone is worth a squeal. */
+  private watchNearMisses(dt: number): void {
+    this.nearMissTimer -= dt;
+    if (!this.onRoad) {
+      if (this.closest.size) this.closest.clear();
+      return;
+    }
+    const c = this.chair.translation();
+    for (const m of this.movers) {
+      if (!this.isVehicle(m) || !('box' in m.def.shape)) continue;
+      const mp = m.body.translation();
+      if (Math.abs(mp.x - c.x) > 8 || Math.abs(mp.z - c.z) > 6) continue;
+      const [hx, , hz] = m.def.shape.box;
+      const gap = (p: Vec3, r: number) => Math.hypot(Math.max(0, Math.abs(p.x - mp.x) - hx), Math.max(0, Math.abs(p.z - mp.z) - hz)) - r;
+      const d = Math.min(gap(c, 0.55), ...this.players.map((p) => gap(p.body.translation(), T.player.radius)));
+      const best = Math.min(this.closest.get(m) ?? Infinity, d);
+      this.closest.set(m, best);
+      const behind = (c.x - mp.x) * Math.sign(m.v.x) < -(hx + 1.2);
+      if (!behind) continue;
+      this.closest.delete(m);
+      if (best < T.moments.nearMiss && this.nearMissTimer <= 0 && this.realTime - this.lastKnock > 2) {
+        this.nearMissTimer = T.moments.nearMissCooldown;
+        this.events.emit('nearMiss', { what: m.def.model });
+        this.say('nearMiss');
+      }
+    }
+  }
+
+  private addSlip(delta: number, cap = 1): void {
+    const g = this.grandma;
+    const before = g.slip;
+    g.slip = Math.max(0, Math.min(Math.max(cap, before), before + delta));
+    this.causes.slip(g.slip - before, g.slip, this.causes.current(this.realTime));
+  }
+
+  private knockPlayer(p: SimPlayer, dirX: number, dirZ: number, by?: MoverRuntime): void {
     const K = T.knock;
+    if (by) this.noteMover(by, p.id);
+    this.lastKnock = this.realTime;
     const d = Math.hypot(dirX, dirZ) || 1;
     p.body.setLinvel({ x: (dirX / d) * K.speed, y: K.up, z: (dirZ / d) * K.speed }, true);
     p.stun = K.stun;
@@ -939,7 +1112,14 @@ export class Simulation {
     const P = T.player;
     if (this.course === 'endless') {
       this.streamCourse();
-      if (this.phase === 'playing') this.distance = Math.max(this.distance, distanceAt(this.chair.translation().z));
+      if (this.phase === 'playing') {
+        const goal = nextMilestone(this.distance);
+        this.distance = Math.max(this.distance, distanceAt(this.chair.translation().z));
+        if (this.distance >= goal) {
+          this.events.emit('milestone', { distance: goal });
+          this.say('milestone');
+        }
+      }
     }
     const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
     for (const p of this.players) {
@@ -975,7 +1155,7 @@ export class Simulation {
         if (hit) {
           const vx = m.v.x || pos.x - mp.x;
           const vz = m.v.z || pos.z - mp.z;
-          this.knockPlayer(p, vx, vz);
+          this.knockPlayer(p, vx, vz, m);
         }
       }
     }
@@ -992,6 +1172,8 @@ export class Simulation {
           this.rage.add(T.wig.rescueRage);
           this.events.emit('wig', { state: p.isAI ? 'back' : 'rescued' });
           this.say('wigBack');
+          this.grandma.mood = 'CELEBRATING';
+          this.grandma.moodTimer = 1.6;
           break;
         }
       }
@@ -1012,7 +1194,7 @@ export class Simulation {
           this.failMessage = `RUN OVER — ${Math.floor(this.distance)} m`;
           this.events.emit('runOver', this.runStats());
         }
-        this.events.emit('failed', { message: this.failMessage });
+        this.events.emit('failed', { message: this.failMessage, drop: this.lastDrop! });
       }
       return;
     }
@@ -1031,12 +1213,19 @@ export class Simulation {
     const carried = carriers.length > 0;
     const humanStab = this.players.some((p) => !p.isAI && p.handle && p.input.stabilise);
     const anyStab = carriers.some((p) => p.input.stabilise);
+    const diff = this.rules;
+    const now = this.realTime;
+    const sprinter = carriers.find((p) => p.input.sprint && Math.hypot(p.input.moveX, p.input.moveZ) > 0.5);
+    if (sprinter && this.chairSpeed > T.player.walkSpeed + 0.4) this.causes.note('sprint', now, { playerId: sprinter.id });
+    if (this.surprises.current?.phase === 'act') this.causes.note('surprise', now, { what: this.surprises.current.kind });
+    if (this.tantrumTimer > 0) this.causes.note('tantrum', now);
+    this.watchNearMisses(dt);
     this.tiltSum += this.tiltDeg;
     this.tiltSamples++;
 
     // grip + stretch
     for (const p of carriers) {
-      p.grip = updateGrip(p.grip, { stretch: p.stretch, sprint: p.input.sprint, spin, stabilise: p.input.stabilise }, dt);
+      p.grip = updateGrip(p.grip, { stretch: p.stretch, sprint: p.input.sprint, spin, stabilise: p.input.stabilise, drain: diff.grip }, dt);
       if (p.stretch > P.breakDistance) this.release(p, 'stretch');
       else if (p.grip <= 0) this.release(p, 'grip');
     }
@@ -1052,10 +1241,15 @@ export class Simulation {
       });
     }
     for (const h of nowTouching) {
+      const mover = this.movers.find((m) => m.collider.handle === h);
+      if (mover) {
+        if (mover.def.model !== 'door') this.lastKnock = now;
+        this.noteMover(mover);
+      } else if (!this.touching.has(h)) this.causes.note('collision', now, { what: this.envColliders.get(h) });
       if (!this.touching.has(h) && this.impactCooldown <= 0 && carried) {
         const sp = Math.max(this.chairSpeed, 1);
         this.impactCooldown = B.impactCooldown;
-        g.slip = Math.min(0.99, g.slip + 0.12 + 0.07 * sp);
+        this.addSlip((0.12 + 0.07 * sp) * diff.slip, 0.99);
         this.rage.add(T.rage.impactBase + T.rage.impactPerSpeed * sp);
         this.events.emit('impact', { speed: sp });
         this.say('hitWall');
@@ -1067,17 +1261,16 @@ export class Simulation {
     // Grandma slipping
     if (!g.emergency) {
       if (this.tiltDeg > B.slipStartDeg) {
-        g.slip += ((this.tiltDeg - B.slipStartDeg) / 20) * B.slipRate * dt;
+        this.addSlip(((this.tiltDeg - B.slipStartDeg) / 20) * B.slipRate * diff.slip * dt);
         if (this.tiltDeg > 20) this.say('tilt');
-      } else g.slip -= (anyStab ? B.stabiliseSlipDecay : B.slipDecay) * dt;
-      g.slip = Math.max(0, g.slip);
+      } else this.addSlip(-(anyStab ? B.stabiliseSlipDecay : B.slipDecay) * dt);
       if (g.slip > 0.5) this.say('unstable');
       if (g.slip >= 1) {
         g.slip = 1;
         g.emergency = true;
         g.emergencyTimer = this.emergencyWindow;
         this.rage.add(T.rage.emergency);
-        this.events.emit('emergency', { window: this.emergencyWindow });
+        this.events.emit('emergency', { window: this.emergencyWindow, why: this.causes.main(now) });
         this.say('emergency');
       }
     } else {
@@ -1085,15 +1278,28 @@ export class Simulation {
       const needHuman = this.players.some((p) => !p.isAI);
       const caught = this.tiltDeg < B.recoverTiltDeg && carried && (needHuman ? humanStab : anyStab);
       if (caught) {
+        const timeLeft = Math.max(0, g.emergencyTimer);
+        const practice = this.practice;
+        const lastSecond = !practice && timeLeft < T.moments.lastSecond * this.emergencyWindow;
         g.emergency = false;
         g.slip = 0.55;
         this.rage.add(-5);
-        this.catches++;
-        this.events.emit('caught', {});
-        this.say('caught');
-      } else if (g.emergencyTimer <= 0) this.dropGrandma();
+        if (practice) this.endPractice();
+        else this.catches++;
+        g.mood = 'CELEBRATING';
+        g.moodTimer = 1.2;
+        this.events.emit('caught', { timeLeft, lastSecond, practice });
+        this.say(lastSecond ? 'lastSecond' : 'caught');
+        if (practice) this.tutorial?.onPractice(true);
+      } else if (g.emergencyTimer <= 0) {
+        if (this.practice) {
+          this.endPractice();
+          this.say('practiceMiss');
+          this.tutorial?.onPractice(false);
+        } else this.dropGrandma(true);
+      }
     }
-    if (this.tiltDeg > B.instantFallDeg) this.dropGrandma();
+    if (this.tiltDeg > diff.fallDeg) this.dropGrandma(false);
     if (g.fallen) return;
     const k = Math.min(1, 6 * dt);
     if (Math.hypot(ti.downhillX, ti.downhillZ) > 0) {
@@ -1104,8 +1310,9 @@ export class Simulation {
     // Grandma's surprise moves (always telegraphed first)
     const fullyCarried = carriers.length >= Math.min(2, this.players.length);
     if (!this.usedAdvancedCarry) this.usedAdvancedCarry = carriers.some((p) => !p.isAI && (p.input.sprint || p.input.jump));
-    const canSurprise = this.usedAdvancedCarry || this.chairTrack.p.z < this.level.livingRoom.truckClearZ;
-    const surprise = this.surprises.update(dt, canSurprise && fullyCarried && !g.emergency && this.tantrumTimer <= 0, 1 + 0.15 * this.rage.stage, this.nearestCookieSide());
+    // never in the tutorial, and never started in the middle of a road
+    const canSurprise = !this.tutorial && !this.onRoad && (this.usedAdvancedCarry || this.chairTrack.p.z < this.level.livingRoom.truckClearZ);
+    const surprise = this.surprises.update(dt, canSurprise && fullyCarried && !g.emergency && this.tantrumTimer <= 0, (1 + 0.15 * this.rage.stage) * diff.surprise, this.nearestCookieSide());
     if (surprise.say) this.say(surprise.say);
     this.extraTorqueLocal = { ...surprise.torque };
     if (surprise.impulse) {
@@ -1115,7 +1322,7 @@ export class Simulation {
     }
 
     // slipper tantrum at max rage: a short burst of chaos, then she calms down a bit
-    if (this.tantrumTimer <= 0 && this.rage.value >= 100 && carried) {
+    if (this.tantrumTimer <= 0 && this.rage.value >= 100 && carried && !this.tutorial) {
       this.tantrumTimer = T.tantrum.duration;
       this.tantrumTick = 0;
       this.events.emit('tantrum', {});
@@ -1160,6 +1367,11 @@ export class Simulation {
     this.rage.update({ tiltDeg: this.tiltDeg, carried, speed: this.chairSpeed }, dt);
     this.maxRage = Math.max(this.maxRage, this.rage.value);
     if (this.chairSpeed > 4.4) this.say('tooFast');
+    this.sprintTime = sprinter && !sprinter.isAI ? this.sprintTime + dt : 0;
+    if (this.sprintTime > T.moments.recklessSprint) {
+      this.say('reckless');
+      this.sprintTime = 0;
+    }
     this.liftedFor = fullyCarried ? this.liftedFor + dt : 0;
     if (lv.y > 3 && this.liftedFor > 1.2) this.say('jumpHigh'); // not for the initial lift
     this.idleTimer = this.chairSpeed < 0.2 ? this.idleTimer + dt : 0;
@@ -1172,6 +1384,9 @@ export class Simulation {
       this.say('tooSlow');
       this.slowTimer = 0;
     }
+
+    this.tutorial?.update(dt);
+    if (this.tutorial?.step === 'done') this.tutorial = null;
 
     // checkpoints & finish
     const c = this.chair.translation();
@@ -1204,14 +1419,16 @@ export class Simulation {
     g.mood = m;
   }
 
-  private dropGrandma(): void {
+  private dropGrandma(missedCatch: boolean): void {
     const g = this.grandma;
     if (g.fallen) return;
+    this.lastDrop = this.causes.resolve(this.realTime, this.tiltDeg, missedCatch);
+    this.practice = false;
     if (this.wig.on) this.popWig();
     g.fallen = true;
     g.emergency = false;
     g.mood = 'PANICKING';
-    this.drops++;
+    if (!this.tutorial) this.drops++; // tutorial drops are practice
     this.rage.add(T.rage.drop);
     this.surprises.reset();
     this.extraTorqueLocal = v3();
@@ -1237,9 +1454,9 @@ export class Simulation {
     g.track = this.track(body);
     this.chair.setAdditionalMassProperties(0.01, v3(), v3(0.01, 0.01, 0.01), { x: 0, y: 0, z: 0, w: 1 }, true);
     this.phase = 'falling';
-    this.failTimer = 2.0;
+    this.failTimer = T.balance.fallTime;
     this.failMessage = FAIL_MESSAGES[Math.floor(this.rng() * FAIL_MESSAGES.length)]!;
-    this.events.emit('fall', {});
+    this.events.emit('fall', this.lastDrop);
     this.say('fail');
   }
 

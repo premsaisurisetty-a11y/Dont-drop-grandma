@@ -67,6 +67,9 @@ export function place(prop: PropId, x: number, y: number, z: number, rotY = 0, o
   return p;
 }
 
+/** Openings in the house's partition walls (half width, z): their lintels can block the camera. */
+export const DOOR_FRAMES = [{ gap: 1.6, z: -28 }, { gap: 3.2, z: -48.5 }, { gap: 2.8, z: -74 }];
+
 /** A point `d` = (dx, dy, dz) in the local frame of a placement at (x, z) turned by rotY. */
 function local(x: number, y: number, z: number, rotY: number, dx: number, dy: number, dz: number): [number, number, number] {
   const c = Math.cos(rotY);
@@ -225,9 +228,7 @@ export function storyScenery(level: LevelDef): SceneryPlan {
     out.push(place('door_post', -gap - 0.15, 0, z), place('door_post', gap + 0.15, 0, z));
     out.push(place('door_lintel', 0, 2.6, z, 0, { sx: gap * 2 }));
   };
-  frame(1.6, -28);
-  frame(3.2, -48.5);
-  frame(2.8, -74);
+  for (const f of DOOR_FRAMES) frame(f.gap, f.z);
   // ── Hallway ──
   const baskets = box('baskets');
   if (baskets) hurdle(out, baskets);
@@ -341,7 +342,6 @@ function chunkReplaces(c: ChunkDef): Set<string> {
   const r = new Set<string>();
   for (const b of c.boxes) {
     if (['fence', 'stall', 'planter', 'hurdle'].includes(b.kind)) r.add(b.name);
-    else if (/ (kerb|dash [-\d.]+|underpass (top|bottom) (roof|wall|stripe)|sign|sign post|barrier [\d.]+ (-?1|side))$/.test(b.name)) r.add(b.name);
   }
   return r;
 }
@@ -369,19 +369,7 @@ export function chunkScenery(seed: number, c: ChunkDef): SceneryPlan {
       stall(out, b, pick(PALETTES.shops, Math.floor(rng() * 6)), g);
     } else if (b.kind === 'planter') planter(out, b, pick(PALETTES.greens, Math.floor(rng() * 5)));
     else if (b.kind === 'hurdle') hurdle(out, b);
-    else if (/ kerb$/.test(b.name)) modules(out, 'kerb', 'z', z + b.half[2], z - b.half[2], x, 0);
-    else if (/ dash [-\d.]+$/.test(b.name)) out.push(place('road_dash', x, 0.03, z, HALF_PI, { sx: b.half[2] * 2, sz: (b.half[0] * 2) / 0.12 }));
-    else if (/ underpass (top|bottom) roof$/.test(b.name)) out.push(place('underpass_portal', x, 0, z));
-    else if (/ sign$/.test(b.name)) out.push(place('sign_roadworks', x, 0, z));
-    else if (/ barrier 0\.8 (-?1)$/.test(b.name)) modules(out, 'barricade', 'x', x - b.half[0], x + b.half[0], z, 0);
-    else if (/ barrier 0\.8 side$/.test(b.name)) {
-      modules(out, 'barricade', 'z', z + b.half[2], z - b.half[2], x, 0);
-      // cones inside the roadworks collider (x <= 0.2), so nothing stands in the gap the team walks through
-      out.push(place('cone', x - 0.35, 0, z + b.half[2] - 0.35), place('cone', x - 0.35, 0, z - b.half[2] + 0.35));
-    }
   }
-  // a main road gets streetlights along its outer edge (arms over the road)
-  for (const m of c.mainRoads) for (let z = m.zTop - 3; z > m.zBottom + 2; z -= 7.5) out.push(place('streetlight', C + 1.0, 0, z, Math.PI));
   for (const road of c.roads) roadKit(out, road.z, C);
   // the generator's own decor (outside the fences)
   for (const d of c.decor) {
@@ -435,6 +423,6 @@ export function chunkScenery(seed: number, c: ChunkDef): SceneryPlan {
       }
     }
   }
-  if (theme === 'Market Lane' && !c.mainRoads.length) modules(out, 'bunting', 'x', -C - 0.6, C + 0.6, c.z0 - CHUNK_LEN / 2, 3.6);
+  if (theme === 'Market Lane') modules(out, 'bunting', 'x', -C - 0.6, C + 0.6, c.z0 - CHUNK_LEN / 2, 3.6);
   return { placements: out, replaces: chunkReplaces(c) };
 }

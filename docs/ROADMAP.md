@@ -6,7 +6,7 @@ Browser 3D co-op physics comedy · TypeScript · Three.js · Rapier · Vite · P
 How to use this file:
 - Work top to bottom. Each milestone has a **Done when** line: don't start the next milestone's big work until it is met.
 - Tick items (`[x]`) in the same commit that lands them.
-- Before ticking anything, run: `npm run verify` (typecheck, unit tests, the three builds and all six browser tests: smoke, endless, multiplayer, grandma, chair, players).
+- Before ticking anything, run: `npm run verify` (typecheck, unit tests, the three builds and all nine browser tests: smoke, endless, multiplayer, grandma, chair, players, vehicles, environment, firsttime).
 - Tuning numbers go in `src/config/tuning.ts`; gameplay logic stays headless in `src/sim/Simulation.ts` (see `CLAUDE.md`).
 
 ---
@@ -18,7 +18,7 @@ How to use this file:
 | Core carrying (chair physics, grip, balance, emergency catch, drops, checkpoints) | ✅ Playable |
 | Grandma (moods, rage meter, dialogue, surprises, wig rescue, slipper tantrum) | ✅ Playable |
 | Story route: house (living room, kitchen, hallway) → Road to Bingo (≈221 m, 8 checkpoints, traffic) | ✅ Playable |
-| Endless mode (default): seeded chunks, 10 obstacle types, Main Road stretches, cars/lorries/bikes, 3 lives | ✅ Playable |
+| Endless mode (default): seeded chunks, 9 obstacle types, cars/lorries/bikes on crossings, 3 lives | ✅ Playable |
 | Bots (1–3), Easy/Normal/Hard, achievements, best times/distances | ✅ |
 | Touch controls, compact phone HUD | ✅ (not tested on real phones) |
 | Online co-op: rooms, codes, Quick Play, host-authoritative sim, bot fill, drop-in, host migration; PeerJS / relay / Netlib | ✅ (not tested over the real internet) |
@@ -34,10 +34,11 @@ How to use this file:
 
 Goal: a tidy repo where every change is tested automatically.
 
-- [ ] Commit and push all current work (Prem's changes + Endless + Main Road) to GitHub
+- [ ] Commit and push all current work (Prem's changes + Endless) to GitHub
 - [x] Stale build files: builds now empty their folder and write `.vite/manifest.json` (`vite.config.ts`); old copies in `dist/assets` / `dist-poki/assets` listed for deletion; `dist*/` is git-ignored
 - [x] One-command verification: `npm run verify` (typecheck, tests, 3 builds, all 6 browser tests incl. `grandma.py`, `chair.py` and `players.py`)
 - [ ] GitHub Actions workflow: `typecheck` → `test` → `build` → `build:poki` on every push and pull request — written, but still at `docs/ci.yml`; GitHub only runs it from `.github/workflows/ci.yml` (move it: `git mv docs/ci.yml .github/workflows/ci.yml`)
+- [ ] `players.py` "brace + tilting chair" hand check is flaky on slow software rendering
 - [x] Fix the flaky two-window `tests/e2e/multiplayer.py` (now waits on game state instead of fixed timings)
 - [x] In-game FPS / ping overlay (toggle with `F3` or `?debug`)
 - [x] Error reporting: catch `window.onerror` / unhandled rejections and show a "something broke — reload" toast instead of a frozen screen
@@ -52,7 +53,7 @@ Goal: a tidy repo where every change is tested automatically.
 Goal: prove that carrying Grandma is funny and fair with real people before spending time on art.
 
 ### Playtest setup
-- [ ] Write a 1-page playtest script: no coaching, watch silently, note every laugh, every "huh?", every rage-quit
+- [x] Write a short playtest plan and script: `docs/PLAYTEST.md` (add `?playtest` to the address for a "Copy playtest notes" button)
 - [ ] Playtest sheet (Google Sheet): tester, device, mode, time to first grab, time to first checkpoint, drops + cause, funniest moment, most frustrating moment, "would you play again?" 1–5
 - [ ] 5 solo testers (story + endless), 3 pairs in co-op on the same Wi-Fi, 2 pairs on different networks
 
@@ -62,17 +63,25 @@ Goal: prove that carrying Grandma is funny and fair with real people before spen
 - [ ] 4 of 5 testers can explain why they dropped Grandma
 - [ ] Average "play again" score ≥ 4
 
+### Done before the playtests (simulated players only; see `GAME_DESIGN.md` for values and evidence)
+- [x] First-run tutorial: seven lessons on the route, keyboard and touch, skippable, saved, replayable
+- [x] Carrying feel, bot teamwork, difficulty modes and Endless crossings re-tuned with before/after measurements
+- [x] Danger cues readable at gameplay distance (grip ring, lean arrows, traffic side arrows, catch checklist)
+- [x] Camera rises over or moves in front of walls and lorries, looks slightly ahead, wider view on upright phones
+- [x] Phone HUD: no overlaps on 10 simulated screen sizes; hold to let go; RUN shows when it's on
+- [x] Endless: personal best during the run, milestones, NEW RUN, best kept when leaving early
+
 ### Tuning from the results
 - [ ] Chair weight, spring strength, self-levelling (`tuning.ts` → chair/carry)
 - [ ] Grip drain and emergency-catch window per difficulty (`config/difficulty.ts`)
-- [ ] Traffic gaps on crossings and Main Road (`tuning.ts` → traffic, mainRoad)
+- [ ] Traffic gaps on crossings (`tuning.ts` → traffic)
 - [ ] Endless difficulty ramp (`generateChunk` in `src/maps/Endless.ts`)
-- [ ] Bot behaviour: follow the leader's intent, don't fight turns, recover behind the player
+- [x] Bot behaviour: brake with the leader, keep formation, wait when the leader is knocked off (re-check after playtests)
 - [ ] Grandma surprise frequency (not during tight crossings, not in the tutorial)
 - [ ] Re-run `npm test`: autopilot still wins with 0 drops; sloppy play still drops Grandma
 
 ### Feel features suggested by the design doc
-- [ ] Drop-cause line after every fall ("Lost grip on the left handle", "Hit by a lorry")
+- [x] Drop-cause line after every fall, from simulation events, same for co-op guests
 - [ ] Ping / signal button for co-op without voice (point at hazard, "steady!")
 - [ ] Results screen: stars, time, drops, one highlight (last-second catch, wig rescue)
 - [ ] Reset request in co-op needs team agreement
@@ -100,7 +109,8 @@ Goal: enough game for 20–40 minutes of story plus endless replay.
 - [ ] New templates: auto-rickshaw lane, speed breakers, stray dog/cow that wanders (pure time-function movers), narrow bridge, flyover underpass walk
 - [ ] Two-way crossing with a central median (stop halfway)
 - [ ] Weather pass: rain = slippery patches, night = headlights only
-- [ ] Endless milestones every 250 m (Grandma line + confetti) and an end-of-run summary card
+- [x] Endless milestones (100, 250, 500, 750, 1000 m, then every 500) with a Grandma line
+- [ ] Endless end-of-run summary card
 
 ### Challenge runs (after Story is fun)
 - [ ] No-drop run, cookie route, timed run on existing maps
@@ -127,6 +137,7 @@ Goal: replace placeholders with original Blender models without breaking physics
 - [x] Vehicles: car, lorry, bike + rider — `car.glb`, `lorry.glb` (fictional "Crumbs & Co." branding), `bike.glb`; palette paint, wheel spin, suspension bob, rider lean (visual only)
 - [ ] Auto-rickshaw
 - [x] Environment kits (`env_house`, `env_street`, `env_town`, `env_signs`): Grandma's house furniture + kitchen + hallway, street kit (markings, kerbs, footpaths, signals, streetlights, signs, barriers, cones, roadworks, underpass portals), neighbourhood (houses, gardens, fences, trees, park), market stalls + shopfronts with original signs, Bingo Hall; instanced, deterministic in Endless, procedural fallback
+- [x] Removed the Endless Main Road stretch (walk along the road, roadworks, underpass traffic) at the user's request; road crossings stay
 - [x] Sky dome + warm indoor / bright outdoor light mood, distance culling of scenery beyond the fog
 - [ ] Environment LOD (trees/houses beyond ~40 m) and house walls/floors as kit pieces (still procedural boxes)
 - [ ] Hazards: toy truck, doors, lamp, beach balls, carts, spotlights
@@ -134,7 +145,8 @@ Goal: replace placeholders with original Blender models without breaking physics
 ### Animation
 - [x] Carrier walk/brace/strain poses; stumble and knockdown (14 shared clips in `carrier_anims.glb`; hands held on the handles by `PlayerAnimator` IK)
 - [x] Grandma idle, grip armrests on near miss, cheer on save, sneeze wind-up, sleeping (+ blink, angry/tantrum, wake-up)
-- [ ] Camera polish: shake option, reduced-motion option, framing keeps Grandma + next hazard visible
+- [x] Camera framing keeps the team and the next hazard visible; reduced motion follows the device setting
+- [ ] In-game shake / reduced-motion options
 
 **Done when:** no placeholder models remain in Chapter 1 and Endless; FPS on the target phone is unchanged or better.
 
@@ -266,6 +278,6 @@ Read developers.poki.com first; follow their checklist exactly.
 - [x] House: 3 rooms, 8+ obstacle types; Road to Bingo neighbourhood route with traffic crossings
 - [x] Easy/Normal/Hard, synthesised audio, achievements, best times, touch controls, compact phone HUD
 - [x] Online co-op: NetworkTransport (Netlib, PeerJS, relay, local), rooms/codes/Quick Play, host-authoritative sim, bot fill, drop-in, host migration
-- [x] Endless: seeded 24 m chunks, streaming, 3 lives, run-over/NEW RUN, best distance, co-op seed sync, Main Road stretches with underpasses, cars/lorries/bikes
+- [x] Endless: seeded 24 m chunks, streaming, 3 lives, run-over/NEW RUN, best distance, co-op seed sync, cars/lorries/bikes
 - [x] Tests: 51 unit/integration tests, smoke/endless/multiplayer browser tests
 </details>

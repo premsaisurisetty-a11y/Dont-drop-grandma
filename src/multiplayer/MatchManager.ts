@@ -19,6 +19,7 @@ export interface MatchCallbacks {
 const FORWARDED: (keyof GameEvents)[] = [
   'grab', 'release', 'checkpoint', 'impact', 'emergency', 'caught', 'fall', 'failed', 'won',
   'restart', 'knockback', 'dialogue', 'wig', 'surprise', 'tantrum', 'slipperHit', 'cookie', 'runOver',
+  'nearMiss', 'milestone',
 ];
 
 const botName = (slot: number) => `${COLOUR_NAMES[slot]} Bot`;
@@ -467,6 +468,7 @@ export class MatchManager {
           const d = m.p as GameEvents['dialogue'];
           this.sim.grandma.line = d.text;
         }
+        if (m.name === 'fall') this.sim.lastDrop = m.p as GameEvents['fall'];
         (this.sim.events.emit as (k: string, p: unknown) => void)(m.name, m.p);
         break;
       case 'TOAST':

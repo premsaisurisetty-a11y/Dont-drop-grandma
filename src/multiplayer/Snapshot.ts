@@ -49,6 +49,9 @@ export function takeSnapshot(sim: Simulation): Snapshot {
     su: sim.surprises.current ? SURPRISES.indexOf(sim.surprises.current.kind) : -1,
     cs: r2(sim.chairSpeed),
   };
+  const s = sim.surprises.current;
+  if (s) snap.sx = [s.phase === 'act' ? 1 : 0, s.dir, r2(s.timer)];
+  if (g.fallen && sim.lastDrop) snap.ld = sim.lastDrop;
   if (g.fallen && g.body) snap.gb = pose(g.body.translation(), g.body.rotation());
   if (sim.wig.body) snap.wb = pose(sim.wig.body.translation(), sim.wig.body.rotation());
   return snap;
@@ -151,7 +154,8 @@ export function applySnapshots(sim: Simulation, a: Snapshot, b: Snapshot): void 
   sim.checkpointIndex = b.cp;
   sim.drops = b.dr;
   sim.tantrumTimer = b.tt;
-  sim.surprises.current = b.su >= 0 ? { kind: SURPRISES[b.su]!, phase: 'act', timer: 1, dir: 1 } : null;
+  sim.surprises.current = b.su >= 0 ? { kind: SURPRISES[b.su]!, phase: b.sx?.[0] ? 'act' : 'warn', timer: b.sx?.[2] ?? 1, dir: b.sx?.[1] ?? 1 } : null;
+  if (b.ld) sim.lastDrop = b.ld;
   sim.chairSpeed = b.cs;
   sim.time = b.tm;
   sim.phase = b.ph as Simulation['phase'];

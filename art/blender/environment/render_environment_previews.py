@@ -5,7 +5,7 @@ Needs art/blender/environment/environment.blend open (build_environment.py leave
 art/blender/environment/layout.json (npm run layout:env: the game's own placements + level boxes).
 
 Views: kit sheets (every prop of every kit) and the areas: living room, kitchen + hallway,
-residential street, park, market, Bingo Hall, Main Road with traffic, an Endless stretch.
+residential street, park, market, Bingo Hall, an Endless stretch.
 Characters/vehicles are appended from their .blend files for scale. Temporary objects are removed
 afterwards; the kit file itself is not modified.
 
@@ -23,7 +23,7 @@ from mathutils import Vector
 REPO = globals().get("DDG_REPO")
 OUT = os.path.join(REPO, "art", "blender", "environment", "previews")
 os.makedirs(OUT, exist_ok=True)
-VIEWS = globals().get("VIEWS") or ["kits", "living_room", "kitchen_hallway", "street", "park", "market", "bingo_hall", "main_road", "endless"]
+VIEWS = globals().get("VIEWS") or ["kits", "living_room", "kitchen_hallway", "street", "park", "market", "bingo_hall", "endless"]
 SCALE = globals().get("RES_SCALE", 0.75)
 LAYOUT = json.load(open(os.path.join(REPO, "art", "blender", "environment", "layout.json")))
 KITS = ["env_house", "env_street", "env_town", "env_signs"]
@@ -286,17 +286,6 @@ for name, ((z_lo, z_hi), target, yaw, dist, pitch, with_team) in AREAS.items():
     done.append(f"area_{name}")
 
 chunks = LAYOUT["endless"]["chunks"]
-if "main_road" in VIEWS:
-    c = next((c for c in chunks if c["mainRoads"]), None)
-    if c:
-        level(c["boxes"], c["roads"], c["z1"], c["z0"])
-        scatter(c["placements"], c["z1"], c["z0"])
-        zt = c["mainRoads"][0][0]
-        traffic([("lorry", 6.6, zt - 7, math.pi / 2, 0x3F6FD8), ("car", 2.6, zt - 12, -math.pi / 2, 0xF0B23A), ("bike", 6.6, zt - 14, math.pi / 2, 0xE2533F)])
-        team(-1.5, zt - 3.5)
-        look("area_main_road", (2.0, 1.0, zt - 9), 35, 24, pitch=30)
-        clear()
-        done.append("area_main_road")
 if "endless" in VIEWS:
     a, b = chunks[2], chunks[5]
     for c in chunks[2:6]:
