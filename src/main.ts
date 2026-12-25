@@ -5,7 +5,7 @@ import { KeyboardInput } from './input/KeyboardInput';
 import { TouchInput } from './input/TouchInput';
 import { HUD } from './ui/HUD';
 import { Autopilot } from './dev/Autopilot';
-import { AudioManager } from './audio/AudioManager';
+import { AudioManager, impactGain } from './audio/AudioManager';
 import { ProgressManager } from './storage/ProgressManager';
 import { TUNING as T } from './config/tuning';
 import type { PlayerInput } from './core/types';
@@ -18,6 +18,10 @@ import type { NetworkTransport } from './multiplayer/NetworkTransport';
 import { LobbyScreen } from './ui/LobbyScreen';
 import { NETLIB_GAME_ID } from './config/network';
 import { initPoki } from './platform/Poki';
+import { SettingsScreen } from './ui/SettingsScreen';
+import { Highlights } from './ui/Highlights';
+import { explainNet, explainNotice } from './ui/NetText';
+import { wantsStill } from './ui/motion';
 import { DebugOverlay } from './ui/DebugOverlay';
 import { PlaytestLog } from './dev/PlaytestLog';
 import { trafficThreats } from './sim/Danger';
@@ -25,6 +29,44 @@ import { createAssetManager } from './rendering/assets';
 import { installErrorToast } from './ui/ErrorToast';
 
 installErrorToast();
+
+const LOADING_LINES = [
+  'Finding her good slippers…',
+  'Fluffing the cushion…',
+  'Grandma is telling a story. Hold on…',
+  'Checking the wig is on tight…',
+  'Packing biscuits for the road…',
+  'Oiling the knees…',
+];
+
+/** Loading screen: real progress, and a new line from Grandma's morning every little while. */
+function loadingScreen() {
+  const root = document.getElementById('loading');
+  const fill = document.getElementById('load-fill');
+  const pct = document.getElementById('load-pct');
+  const text = document.getElementById('load-text');
+  let n = 0;
+  const timer = window.setInterval(() => text && (text.textContent = LOADING_LINES[++n % LOADING_LINES.length]!), 1700);
+  return {
+    progress(f: number) {
+      const v = Math.round(f * 100);
+      if (fill) fill.style.width = `${v}%`;
+      if (pct) pct.textContent = `${v}%`;
+      root?.querySelector('[role="progressbar"]')?.setAttribute('aria-valuenow', String(v));
+    },
+    done() {
+      clearInterval(timer);
+      root?.classList.add('done'); // the menu is usable already; this only fades the cover
+      setTimeout(() => root?.remove(), 260);
+    },
+    fail(message: string) {
+      clearInterval(timer);
+      if (text) text.textContent = message;
+      if (pct) pct.textContent = '';
+    },
+  };
+}
+const loading = loadingScreen();
 
 const pokiBuild = import.meta.env.MODE === 'poki';
 
@@ -35,13 +77,10 @@ async function boot() {
   // Blender models load alongside the physics engine; anything not ready in time uses its
   // procedural fallback and swaps in on the next spawn.
   const assets = createAssetManager();
-  const loadingEl = document.getElementById('loading');
   const [sim, poki] = await Promise.all([
     Simulation.create({ aiTeammates: progress.data.aiTeammates, course: progress.data.route, seed: Math.floor(Math.random() * 2 ** 31) + 1 }),
     initPoki(),
-    assets.preload(undefined, (f) => {
-      if (loadingEl) loadingEl.textContent = `Warming up Grandma… ${Math.round(f * 100)}%`;
-    }),
+    assets.preload(undefined, (f) => loading.progress(f)),
   ]);
   sim.difficulty = progress.data.difficulty;
   const renderer = new Renderer(canvas, sim, assets);
@@ -54,6 +93,14 @@ async function boot() {
     audio.unlock();
   };
   const touch = new TouchInput(unlockAudio);
+  /** Picture and motion choices → renderer, page and subtitles. Runs at start and on every change. */
+  const applySettings = () => {
+    const s = progress.data.settings;
+    const still = wantsStill(s.reducedMotion);
+    document.body.classList.toggle('calm', still);
+    renderer.applySettings({ quality: s.quality, still, shake: s.shake });
+    hud.setSubtitles(s.subtitles);
+  };
   let autopilot = !pokiBuild && params.has('autopilot') ? new Autopilot(sim) : null;
 
   const lockPointer = () => {
@@ -85,14 +132,22 @@ async function boot() {
     else if (sim.phase === 'paused') sim.pause(false);
     lockPointer();
   };
+  const pauseText = (title: string, note: string) => {
+    document.getElementById('pause-title')!.textContent = title;
+    document.getElementById('pause-note')!.textContent = note;
+    // restarting an online run, or a tutorial with friends, isn't one player's call to make by accident
+    document.getElementById('btn-tutorial')!.style.display = online() ? 'none' : '';
+  };
   const pause = () => {
     if (online()) {
+      pauseText('Menu', 'The game keeps going for your friends.');
       hud.show('screen-pause'); // the game keeps running for everyone else
       touch.setVisible(false);
       return;
     }
     if (sim.phase !== 'playing') return;
     sim.pause(true);
+    pauseText('Paused', '');
     hud.show('screen-pause');
     touch.setVisible(false);
   };
@@ -190,11 +245,19 @@ async function boot() {
         startPlaying();
         netBadge.classList.add('visible');
       },
-      onToast: (t) => hud.showToast(t),
+      onToast: (t) => hud.showToast(explainNotice(t)),
       onError: (t) => {
-        if (hud.current === 'screen-room') lobby.status('room-status', t, true);
-        else if (m.started) hud.showToast(t);
-        else lobby.status('online-status', t, true);
+        console.warn('[net]', t);
+        if (m !== match) return;
+        if (hud.current === 'screen-room') lobby.problem('room-status', t);
+        else if (!m.started) lobby.problem('online-status', t);
+        else if (explainNet(t).over) {
+          // the room is gone: say so somewhere they can act on it, not in a passing toast
+          void leaveOnline().then(() => {
+            hud.show('screen-online');
+            lobby.problem('online-status', t);
+          });
+        } else hud.showToast(explainNet(t).text.split('. ')[0]!.toUpperCase());
       },
     });
     return m;
@@ -202,14 +265,11 @@ async function boot() {
   const enterOnline = async (how: 'create' | 'quick' | { code: string }) => {
     if (match) await match.leave().catch(() => {});
     match = newMatch();
+    lobby.reset();
     lobby.setBusy(true);
     lobby.status(
       'online-status',
-      transportKind === 'local'
-        ? 'Connecting (local test network)…'
-        : transportKind === 'netlib'
-          ? 'Connecting to Poki matchmaking…'
-          : 'Connecting to multiplayer server…',
+      how === 'create' ? 'Making a room…' : how === 'quick' ? 'Looking for a team…' : `Joining room ${how.code.toUpperCase()}…`,
     );
     try {
       if (how === 'create') await match.hostRoom();
@@ -219,7 +279,9 @@ async function boot() {
       hud.show('screen-room');
       lobby.status('online-status', '');
     } catch (e) {
-      lobby.status('online-status', e instanceof Error ? e.message : String(e), true);
+      const raw = e instanceof Error ? e.message : String(e);
+      console.warn('[net]', raw);
+      lobby.problem('online-status', raw);
       match = null;
     } finally {
       lobby.setBusy(false);
@@ -271,14 +333,14 @@ async function boot() {
         progress.data.difficulty = difficulty;
         progress.save();
       },
-      toggleMute: () => {
-        audio.setVolumes({ muted: !audio.volumes.muted });
-        hud.setMuted(audio.volumes.muted);
+      highlight: () => highlights.best(),
+      continueEndless: () => {
+        if (online()) return;
+        progress.data.route = 'endless';
         progress.save();
-      },
-      setVolume: (k, v) => {
-        audio.setVolumes({ [k]: v });
-        progress.save();
+        sim.setCourse('endless', Math.floor(Math.random() * 2 ** 31) + 1);
+        sim.resetToMenu();
+        startPlaying();
       },
       click: () => audio.play('click'),
       skipTutorial: () => sim.skipTutorial(),
@@ -301,7 +363,28 @@ async function boot() {
     },
     touch.enabled,
   );
-  hud.setMuted(audio.volumes.muted);
+  const highlights = new Highlights(sim);
+  const settingsScreen = new SettingsScreen({
+    volumes: () => audio.volumes,
+    settings: () => progress.data.settings,
+    setVolume: (v) => {
+      audio.setVolumes(v);
+      progress.save();
+    },
+    setSetting: (v) => {
+      Object.assign(progress.data.settings, v);
+      progress.save();
+      applySettings();
+    },
+    reset: () => {
+      progress.resetSettings();
+      audio.setVolumes({});
+      applySettings();
+    },
+    click: () => audio.play('click'),
+  });
+  applySettings();
+  matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', applySettings);
   hud.show('screen-title');
   if (params.has('playtest')) document.getElementById('btn-playtest')!.style.display = 'block';
   window.addEventListener('pagehide', bankDistance);
@@ -314,7 +397,7 @@ async function boot() {
     e.preventDefault();
     pause();
   });
-  document.getElementById('loading')?.remove();
+  loading.done();
   poki?.gameLoadingFinished();
 
   let pokiPlaying = false;
@@ -328,6 +411,11 @@ async function boot() {
     else poki.gameplayStop();
   };
   if (poki) document.addEventListener('visibilitychange', syncPokiGameplay);
+  // out of sight: be silent, and don't let a solo run go on without its player
+  document.addEventListener('visibilitychange', () => {
+    audio.sleep(document.hidden);
+    if (document.hidden && !online() && sim.phase === 'playing' && hud.current === null && !autopilot) pause();
+  });
 
   function continueAfterBreak(continueGame: () => void): void {
     if (commercialBreakActive) return;
@@ -359,14 +447,20 @@ async function boot() {
 
   // ── sim events → sound + progress ──
   const ev = sim.events;
-  ev.on('grab', ({ playerId }) => playerId === sim.localIndex && audio.play('grab'));
-  ev.on('release', ({ playerId, reason }) => (playerId === sim.localIndex || reason === 'grip') && audio.play('release'));
+  // your own hands are close to you; your teammates' are further away
+  ev.on('grab', ({ playerId }) => audio.play('grab', { gain: playerId === sim.localIndex ? 1 : 0.3 }));
+  ev.on('release', ({ playerId, reason }) => {
+    if (reason === 'restart') return;
+    if (playerId === sim.localIndex) audio.play('release');
+    else if (reason === 'grip') audio.play('release', { gain: 0.5 });
+  });
   ev.on('tutorial', ({ step }) => {
     if (step === 'done' || step === 'skipped') endTutorial();
     if (step !== 'approach' && step !== 'skipped') audio.play(step === 'done' ? 'achievement' : 'step');
   });
   ev.on('milestone', () => audio.play('milestone'));
-  ev.on('nearMiss', ({ what }) => audio.play(what === 'lorry' ? 'horn_lorry' : what === 'bike' ? 'horn_bike' : 'horn_car'));
+  const horn = (what: string, gain: number) => audio.play(what === 'lorry' ? 'horn_lorry' : what === 'bike' ? 'horn_bike' : 'horn_car', { gain });
+  ev.on('nearMiss', ({ what }) => horn(what, 1));
   ev.on('course', () => newRunStarted());
   ev.on('restart', () => {
     if (hud.current === 'screen-fail' || hud.current === 'screen-win') {
@@ -374,11 +468,13 @@ async function boot() {
       touch.setVisible(true);
     }
   });
-  ev.on('impact', () => audio.play('thud'));
+  ev.on('impact', ({ speed }) => audio.play('thud', { gain: impactGain(speed) }));
   ev.on('checkpoint', () => audio.play('checkpoint'));
   ev.on('fall', () => audio.play('fallWhistle'));
   ev.on('failed', () => {
-    audio.play('fail');
+    // the tune at the end of a run is for the end of a run; between lives a short bump is enough
+    if (sim.course === 'endless' && !sim.runOver) audio.play('smack', { gain: 0.8 });
+    else audio.play('fail');
     touch.setVisible(false);
   });
   ev.on('cookie', () => audio.play('cookie'));
@@ -390,7 +486,7 @@ async function boot() {
     const a = progress.unlock('hero');
     if (a) {
       hud.queueAchievement(a);
-      audio.play('achievement');
+      audio.play('achievement', { delay: 0.35 });
     }
   });
   ev.on('wig', ({ state }) => {
@@ -399,7 +495,7 @@ async function boot() {
       const a = progress.unlock('wig');
       if (a) {
         hud.queueAchievement(a);
-        audio.play('achievement');
+        audio.play('achievement', { delay: 0.2 });
       }
     }
   });
@@ -411,19 +507,20 @@ async function boot() {
   ev.on('runOver', (s) => {
     const { unlocked, newBest } = progress.recordEndless(s, sim.difficulty, hud.bestAtStart);
     for (const a of unlocked) hud.queueAchievement(a);
-    if (unlocked.length) audio.play('achievement');
-    if (newBest) hud.showToast(`NEW BEST: ${s.distance} m!`);
+    if (unlocked.length || newBest) audio.play('achievement', { delay: 1.7 }); // after the sad trombone
+    if (newBest) renderer.celebrate(60);
   });
   ev.on('won', (s) => {
     audio.play('win');
     touch.setVisible(false);
     const { unlocked, newBest } = progress.recordWin(s, sim.difficulty);
-    hud.showVictory(s, unlocked, newBest);
+    hud.showVictory(s, unlocked, newBest, highlights.best(), online());
+    if (newBest || unlocked.length) audio.play('achievement', { delay: 1.6 });
   });
 
   if (!pokiBuild) {
     // Used by the standalone browser tests.
-    (window as unknown as { __ddg: unknown }).__ddg = { sim, renderer, assets, autopilot, get debug() { return debug; }, progress, audio, log, hud, touch, get match() { return match; } };
+    (window as unknown as { __ddg: unknown }).__ddg = { sim, renderer, assets, autopilot, get debug() { return debug; }, progress, audio, log, hud, touch, highlights, get match() { return match; } };
   }
 
   const debug = new DebugOverlay(sim, log);
@@ -451,11 +548,14 @@ async function boot() {
     if (input.consume('KeyE') || touch.consumeGrab()) gripQueued = true;
     if (input.consume('KeyM')) {
       audio.setVolumes({ muted: !audio.volumes.muted });
-      hud.setMuted(audio.volumes.muted);
+      settingsScreen.refresh();
+      hud.showToast(audio.volumes.muted ? 'SOUND OFF' : 'SOUND ON', audio.volumes.muted ? 'mute' : 'sound');
       progress.save();
     }
-    if (input.consume('Escape') || input.consume('KeyP')) {
-      if (hud.current === 'screen-pause') resume();
+    const esc = input.consume('Escape');
+    if (input.consume('KeyP') || esc) {
+      if (esc && hud.back()) audio.play('click');
+      else if (hud.current === 'screen-pause') resume();
       else if (sim.phase === 'playing') pause();
       else if (sim.phase === 'paused') resume();
     }
@@ -469,12 +569,13 @@ async function boot() {
     if (commercialBreakActive) return;
 
     // camera
-    renderer.camYaw -= (input.mouseDX + touch.camDX * 1.6) * 0.0035;
-    renderer.camPitch = Math.max(0.12, Math.min(1.1, renderer.camPitch + (input.mouseDY + touch.camDY) * 0.0025));
+    const speed = progress.data.settings.sensitivity;
+    renderer.camYaw -= (input.mouseDX + touch.camDX * 1.6) * 0.0035 * speed;
+    renderer.camPitch = Math.max(0.12, Math.min(1.1, renderer.camPitch + (input.mouseDY + touch.camDY) * 0.0025 * speed));
     input.mouseDX = input.mouseDY = 0;
     touch.camDX = touch.camDY = 0;
-    if (input.isDown('ArrowLeft')) renderer.camYaw += dt * 2;
-    if (input.isDown('ArrowRight')) renderer.camYaw -= dt * 2;
+    if (input.isDown('ArrowLeft')) renderer.camYaw += dt * 2 * speed;
+    if (input.isDown('ArrowRight')) renderer.camYaw -= dt * 2 * speed;
 
     const client = simulate(dt);
     draw(dt, client);
@@ -511,22 +612,30 @@ async function boot() {
     return client;
   };
 
+  let lobbyTimer = 0;
   const draw = (dt: number, client: boolean) => {
+    highlights.update();
+    audio.setPaused(sim.phase === 'paused');
+    renderer.menuOpen = hud.current !== null;
     if (sim.phase === 'playing') audio.chairStrain(sim.tiltDeg);
     let alpha = acc / T.fixedDt;
     if (client) alpha = match!.updateClient(dt);
     if (match?.started) {
       const peers = match.slots.filter((s) => s.kind === 'human').length;
       const lat = match.hostId && !match.isHost() ? match.transport.latency(match.hostId) : null;
-      const sync = match.isHost() ? `tx ${match.snapsSent}` : `rx ${match.snapsReceived}${match.snapsReceived === 0 ? ' (waiting)' : ''}`;
-      netBadge.textContent = `${match.isHost() ? '👑 Host' : '🌐 Online'} · ${peers} player${peers > 1 ? 's' : ''} · room ${match.code}${lat !== null ? ` · ${Math.round(lat)} ms` : ''} · ${sync}`;
+      const text = `${match.isHost() ? 'Host' : 'Online'} · ${peers} player${peers > 1 ? 's' : ''} · room ${match.code}${lat !== null ? ` · ${Math.round(lat)} ms` : ''}${!match.isHost() && match.snapsReceived === 0 ? ' · waiting for the host…' : ''}`;
+      if (netBadge.textContent !== text) netBadge.textContent = text;
+    } else if (match && hud.current === 'screen-room' && (lobbyTimer -= dt) <= 0) {
+      lobbyTimer = 1;
+      lobby.ping(match);
     }
     touch.setCarrying(!!sim.human.handle);
     dangerSounds(dt);
     // passing your own record is worth a cheer the moment it happens, once per run
     if (sim.course === 'endless' && !bestAnnounced && hud.bestAtStart >= 20 && sim.phase === 'playing' && sim.distance > hud.bestAtStart) {
       bestAnnounced = true;
-      hud.showToast('NEW PERSONAL BEST! 🏅');
+      hud.showToast('NEW PERSONAL BEST!', 'trophy');
+      renderer.celebrate(44);
       audio.play('achievement');
       if (!online()) sim.say('newBest');
     }
@@ -545,6 +654,7 @@ async function boot() {
 
   /** Sounds that follow a state rather than an event: slipping grip, the emergency, vehicles bearing down. */
   let gripTimer = 0;
+  let gripWarnings = 0;
   let beatTimer = 0;
   const honked = new Set<string>();
   const dangerSounds = (dt: number) => {
@@ -552,11 +662,14 @@ async function boot() {
     gripTimer -= dt;
     beatTimer -= dt;
     const me = sim.human;
-    if (live && me.handle && me.grip < T.feedback.lowGrip && gripTimer <= 0) {
-      gripTimer = 1.1;
-      audio.play('gripWarn');
-    }
     const g = sim.grandma;
+    const slipping = live && !!me.handle && me.grip < T.feedback.lowGrip;
+    if (!slipping && gripTimer <= 0) gripWarnings = 0;
+    // say it, then say it less: 1.4 s, 2.1 s, 2.8 s… (and never over the heartbeat)
+    if (slipping && !g.emergency && gripTimer <= 0) {
+      audio.play('gripWarn', { gain: gripWarnings === 0 ? 1 : 0.7 });
+      gripTimer = Math.min(3.5, 1.4 + 0.7 * gripWarnings++);
+    }
     audio.duck(live && g.emergency);
     if (live && g.emergency && beatTimer <= 0) {
       audio.play('heartbeat');
@@ -568,7 +681,7 @@ async function boot() {
       const key = `${t.what}${t.side}`;
       if (t.eta < 1.4 && !honked.has(key)) {
         honked.add(key);
-        audio.play(t.what === 'lorry' ? 'horn_lorry' : t.what === 'bike' ? 'horn_bike' : 'horn_car');
+        horn(t.what, 0.75);
       }
     }
     if (!sim.onRoad) honked.clear();
@@ -597,6 +710,5 @@ async function boot() {
 
 boot().catch((e) => {
   console.error(e);
-  const l = document.getElementById('loading');
-  if (l) l.textContent = 'Failed to start: ' + (e instanceof Error ? e.message : String(e));
+  loading.fail('The game couldn’t start: ' + (e instanceof Error ? e.message : String(e)));
 });

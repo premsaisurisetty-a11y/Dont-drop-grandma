@@ -38,17 +38,41 @@ export type Sfx =
   | 'milestone'
   | 'step';
 
+/**
+ * The mix: the shortest gap between two of the same sound (s), and which sounds share a voice so they
+ * never pile on top of each other. A sound that arrives too soon is simply not played.
+ */
 export const SOUND_RULES: Partial<Record<Sfx, { gap: number; group?: string }>> = {
-  thud: { gap: 0.12 },
-  horn_car: { gap: 0.8, group: 'horn' },
-  horn_lorry: { gap: 0.8, group: 'horn' },
-  horn_bike: { gap: 0.6, group: 'horn' },
+  click: { gap: 0.04 },
+  grab: { gap: 0.08 },
+  release: { gap: 0.12 },
+  thud: { gap: 0.22, group: 'hit' },
+  bonk: { gap: 0.22, group: 'hit' },
+  smack: { gap: 0.15, group: 'hit' },
+  jump: { gap: 0.15 },
+  cookie: { gap: 0.06 },
+  pop: { gap: 0.2 },
+  gripWarn: { gap: 0.9 },
+  heartbeat: { gap: 0.25 },
+  horn_car: { gap: 1.6, group: 'horn' },
+  horn_lorry: { gap: 1.6, group: 'horn' },
+  horn_bike: { gap: 1.6, group: 'horn' },
+  checkpoint: { gap: 0.9, group: 'fanfare' },
+  milestone: { gap: 0.9, group: 'fanfare' },
+  achievement: { gap: 0.9, group: 'award' },
 };
 
-/** Scale impact volume from a gentle brush (0.25) up to a hard collision (1.0). */
-export const impactGain = (speed: number): number => Math.min(1, Math.max(0.25, speed / 5));
+/** How loud a bump is for how hard it was: a brush is a tap, a crash is a crash. */
+export const impactGain = (speed: number): number => Math.min(1, 0.3 + 0.17 * Math.max(0, speed - 1));
 
 export class AudioManager {
+  private lastPlayed = new Map<string, number>();
+  /** multiplier and start delay for the sound being built */
+  private level = 1;
+  private offset = 0;
+  private quiet = false;
+  /** sounds actually started (tests, debugging) */
+  readonly played: Partial<Record<Sfx, number>> = {};
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private bus: Record<'music' | 'sfx' | 'voice', GainNode> = {} as never;
@@ -57,13 +81,8 @@ export class AudioManager {
   private musicStep = 0;
   private nextNote = 0;
   private lastCreak = 0;
-  private lastPlayed = new Map<string, number>();
-  private playScale = 1;
   private adMuted = false;
   private ducked = false;
-  private paused = false;
-  private sleeping = false;
-  played: Partial<Record<Sfx, number>> = {};
   musicOn = true;
 
   constructor(public volumes: Volumes) {}
@@ -79,7 +98,14 @@ export class AudioManager {
         if (!Ctx) return;
         this.ctx = new Ctx();
         this.master = this.ctx.createGain();
-        this.master.connect(this.ctx.destination);
+        // keeps a crash, a horn and Grandma shouting at once from distorting
+        const limit = this.ctx.createDynamicsCompressor();
+        limit.threshold.value = -14;
+        limit.knee.value = 12;
+        limit.ratio.value = 6;
+        limit.attack.value = 0.004;
+        limit.release.value = 0.18;
+        this.master.connect(limit).connect(this.ctx.destination);
         for (const k of ['music', 'sfx', 'voice'] as const) {
           this.bus[k] = this.ctx.createGain();
           this.bus[k].connect(this.master);
@@ -91,7 +117,7 @@ export class AudioManager {
         this.applyVolumes();
         this.startMusic();
       }
-      if (!this.sleeping && this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx.state === 'suspended' && !this.asleep) void this.ctx.resume();
     } catch {
       this.ctx = null; // audio unavailable — the game still works silently
     }
@@ -114,43 +140,43 @@ export class AudioManager {
     this.applyVolumes();
   }
 
-  /** Quieten music and mute voice while paused. */
+  /** Paused: the tune carries on far away, and nothing from the game is heard. */
   setPaused(on: boolean): void {
-    if (on === this.paused) return;
-    this.paused = on;
+    if (on === this.quiet) return;
+    this.quiet = on;
     this.applyVolumes();
   }
 
-  /** Suspend/resume audio while the browser tab is hidden. */
+  private asleep = false;
+  /** Tab hidden, phone locked: stop completely (no music from a tab nobody can see), and pick up where it left off. */
   sleep(on: boolean): void {
-    if (on === this.sleeping) return;
-    this.sleeping = on;
-    const c = this.ctx;
-    if (!c) return;
-    if (on) void c.suspend?.();
-    else if (c.state === 'suspended') void c.resume?.();
+    this.asleep = on;
+    if (!this.ctx) return;
+    void (on ? this.ctx.suspend() : this.ctx.resume()).catch(() => {});
   }
 
   private applyVolumes(): void {
     if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const to = (g: GainNode, v: number, slow = 0.02) => g.gain.setTargetAtTime(v, now, slow); // no clicks, no sudden jumps
     const v = this.volumes;
-    this.master.gain.value = v.muted || this.adMuted ? 0 : v.master;
-    this.bus.music.gain.value = v.music * 0.35 * (this.ducked || this.paused ? 0.3 : 1);
-    this.bus.sfx.gain.value = v.sfx;
-    this.bus.voice.gain.value = this.paused ? 0 : v.voice;
+    to(this.master, v.muted || this.adMuted ? 0 : v.master);
+    to(this.bus.music, v.music * 0.35 * (this.quiet ? 0.35 : this.ducked ? 0.3 : 1), 0.12);
+    to(this.bus.sfx, v.sfx);
+    to(this.bus.voice, this.quiet ? 0 : v.voice);
   }
 
   // ── primitives ──
   private tone(freq: number, dur: number, opts: { type?: OscillatorType; gain?: number; slide?: number; delay?: number; bus?: 'sfx' | 'voice' | 'music'; attack?: number } = {}): void {
     const c = this.ctx;
     if (!c) return;
-    const t0 = c.currentTime + (opts.delay ?? 0);
+    const t0 = c.currentTime + (opts.delay ?? 0) + (opts.bus === 'music' ? 0 : this.offset);
     const o = c.createOscillator();
     const g = c.createGain();
     o.type = opts.type ?? 'sine';
     o.frequency.setValueAtTime(freq, t0);
     if (opts.slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, opts.slide), t0 + dur);
-    const peak = Math.max(0.0001, (opts.gain ?? 0.3) * this.playScale);
+    const peak = Math.max(0.001, (opts.gain ?? 0.3) * (opts.bus === 'music' ? 1 : this.level));
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.exponentialRampToValueAtTime(peak, t0 + (opts.attack ?? 0.01));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
@@ -159,10 +185,10 @@ export class AudioManager {
     o.stop(t0 + dur + 0.02);
   }
 
-  private noise(dur: number, opts: { gain?: number; freq?: number; q?: number; delay?: number; type?: BiquadFilterType; bus?: 'sfx' | 'voice' } = {}): void {
+  private noise(dur: number, opts: { gain?: number; freq?: number; q?: number; delay?: number; type?: BiquadFilterType; bus?: 'sfx' | 'voice' | 'music' } = {}): void {
     const c = this.ctx;
     if (!c || !this.noiseBuf) return;
-    const t0 = c.currentTime + (opts.delay ?? 0);
+    const t0 = c.currentTime + (opts.delay ?? 0) + (opts.bus === 'music' ? 0 : this.offset);
     const src = c.createBufferSource();
     src.buffer = this.noiseBuf;
     const f = c.createBiquadFilter();
@@ -170,33 +196,37 @@ export class AudioManager {
     f.frequency.value = opts.freq ?? 1000;
     f.Q.value = opts.q ?? 1;
     const g = c.createGain();
-    g.gain.setValueAtTime(Math.max(0.0001, (opts.gain ?? 0.3) * this.playScale), t0);
+    g.gain.setValueAtTime(Math.max(0.001, (opts.gain ?? 0.3) * (opts.bus === 'music' ? 1 : this.level)), t0);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     src.connect(f).connect(g).connect(this.bus[opts.bus ?? 'sfx']);
     src.start(t0, Math.random() * 0.5);
     src.stop(t0 + dur + 0.02);
   }
 
-  play(name: Sfx, opts: { gain?: number } = {}): void {
-    if (!this.ctx || this.sleeping) return;
+  /** `gain` 0..1 scales this one; `delay` (s) lets it follow another sound instead of covering it. */
+  play(name: Sfx, opts: { gain?: number; delay?: number } = {}): void {
+    if (!this.ctx || this.asleep) return;
     const rule = SOUND_RULES[name];
     if (rule) {
       const key = rule.group ?? name;
-      const now = this.ctx.currentTime;
-      const prev = this.lastPlayed.get(key) ?? -Infinity;
-      if (now - prev < rule.gap) return;
-      this.lastPlayed.set(key, now);
+      const at = this.ctx.currentTime + (opts.delay ?? 0);
+      if (at - (this.lastPlayed.get(key) ?? -Infinity) < rule.gap) return;
+      this.lastPlayed.set(key, at);
     }
     this.played[name] = (this.played[name] ?? 0) + 1;
-    this.playScale = Math.max(0, Math.min(1, opts.gain ?? 1));
+    this.level = opts.gain ?? 1;
+    this.offset = opts.delay ?? 0;
     try {
-      this.playSound(name);
+      this.build(name);
     } finally {
-      this.playScale = 1;
+      // even if the browser refuses a sound halfway, the next one starts from normal loudness
+      this.level = 1;
+      this.offset = 0;
     }
   }
 
-  private playSound(name: Sfx): void {
+  /** The sounds themselves (unchanged recipes). */
+  private build(name: Sfx): void {
     switch (name) {
       case 'click':
         this.tone(900, 0.05, { type: 'square', gain: 0.08 });
@@ -333,7 +363,7 @@ export class AudioManager {
           if (step % 2 === 0) this.tone(bass[(step / 2) % bass.length | 0]!, 0.22, { type: 'triangle', gain: 0.5, delay: dt, bus: 'music' });
           const m = mel[step % mel.length]!;
           if (m && (step >> 4) % 2 === 1) this.tone(m, 0.12, { type: 'square', gain: 0.12, delay: dt, bus: 'music' });
-          if (step % 4 === 2) this.noise(0.05, { freq: 6000, q: 1, gain: 0.05, delay: dt, type: 'highpass' });
+          if (step % 4 === 2) this.noise(0.05, { freq: 6000, q: 1, gain: 0.05, delay: dt, type: 'highpass', bus: 'music' });
         }
         this.nextNote += 0.18;
       }

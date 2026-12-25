@@ -9,14 +9,16 @@ A browser-first 3D co-op physics comedy. Carry Grandma's chair through her house
 ```bash
 npm install
 npm run dev            # http://localhost:5173  (add ?autopilot to watch a bot play)
-npm test               # 46 unit, physics, multiplayer and endless tests (Vitest)
+npm test               # unit, physics, multiplayer, endless and route tests (Vitest)
 npm run build          # type-check + production build → dist/
 npm run build:poki     # Poki SDK-enabled build → dist-poki/
 npm run build:single   # one self-contained HTML file → dist-single/index.html
-python3 tests/e2e/smoke.py --shots shots/        # browser test (needs `pip install playwright` + Chrome; run after npm run build)
+python3 tests/e2e/smoke.py --shots shots/        # browser test (needs `pip install -r tests/e2e/requirements.txt` + Chrome; run after npm run build)
 python3 tests/e2e/multiplayer.py --shots shots/  # two-window online test over the local test network
 python3 tests/e2e/endless.py --shots shots/      # endless mode: streaming, run over, new run, switching routes
 ```
+
+`npm run verify` runs everything in one go. GitHub Actions (`.github/workflows/ci.yml`) does the same on every push and pull request.
 
 Node 22+ recommended. No accounts, servers or paid services.
 

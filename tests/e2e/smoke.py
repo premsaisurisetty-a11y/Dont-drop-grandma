@@ -6,7 +6,7 @@ the autopilot finishes the level in a real browser; screenshots for review.
 """
 import http.server, socketserver, threading, functools, sys, os, time
 from playwright.sync_api import sync_playwright
-from returning import RETURNING  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
+from returning import RETURNING, pick  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
 
 ROOT = os.path.join(os.path.dirname(__file__), '..', '..', 'dist')
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -45,7 +45,7 @@ with sync_playwright() as p:
     # ── 1. boot + keyboard play ──
     page.goto(f'http://127.0.0.1:{PORT}/index.html')
     page.wait_for_function('window.__ddg !== undefined', timeout=30000)
-    page.select_option('#route', 'story')  # Endless is the default; this test covers the story route
+    pick(page, 'route', 'story')  # Endless is the default; this test covers the story route
     page.wait_for_timeout(300)
     page.wait_for_timeout(800)
     shot(page, '01_title')
@@ -143,7 +143,7 @@ with sync_playwright() as p:
     ph.on('console', lambda m: m.type == 'error' and errors.append(m.text))
     ph.goto(f'http://127.0.0.1:{PORT}/index.html')
     ph.wait_for_function('window.__ddg !== undefined', timeout=30000)
-    ph.select_option('#route', 'story')  # the touch lessons below are the story route's living room
+    pick(ph, 'route', 'story')  # the touch lessons below are the story route's living room
     ph.wait_for_timeout(300)
     ph.evaluate("() => window.__ddg.sim.setAiCount(1)")
     ph.tap('#btn-play')

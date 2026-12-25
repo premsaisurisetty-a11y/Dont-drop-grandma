@@ -6,7 +6,7 @@ Browser 3D co-op physics comedy · TypeScript · Three.js · Rapier · Vite · P
 How to use this file:
 - Work top to bottom. Each milestone has a **Done when** line: don't start the next milestone's big work until it is met.
 - Tick items (`[x]`) in the same commit that lands them.
-- Before ticking anything, run: `npm run verify` (typecheck, unit tests, the three builds and all nine browser tests: smoke, endless, multiplayer, grandma, chair, players, vehicles, environment, firsttime).
+- Before ticking anything, run: `npm run verify` (typecheck, unit tests, the three builds and all ten browser tests: smoke, endless, multiplayer, grandma, chair, players, vehicles, environment, firsttime, presentation).
 - Tuning numbers go in `src/config/tuning.ts`; gameplay logic stays headless in `src/sim/Simulation.ts` (see `CLAUDE.md`).
 
 ---
@@ -22,8 +22,9 @@ How to use this file:
 | Bots (1–3), Easy/Normal/Hard, achievements, best times/distances | ✅ |
 | Touch controls, compact phone HUD | ✅ (not tested on real phones) |
 | Online co-op: rooms, codes, Quick Play, host-authoritative sim, bot fill, drop-in, host migration; PeerJS / relay / Netlib | ✅ (not tested over the real internet) |
-| Audio | ✅ Synthesised placeholders |
-| Art | ⚠️ Procedural placeholders (`src/rendering/Models.ts`) |
+| Interface: animated menu, loading, HUD, results, lobby, settings, credits | ✅ One design system (not tested on real phones) |
+| Audio | ✅ Synthesised placeholders, mixed; recordings needed are listed in `docs/AUDIO_NEEDS.md` |
+| Art | ✅ Blender models for characters, chair, vehicles and town; ⚠️ indoor hazards still procedural |
 | Poki SDK | ⚠️ Wrapper exists (`src/platform/Poki.ts`), not verified in Poki Inspector |
 | Real-device performance | ❌ Not measured |
 | Human playtests | ❌ None yet — **the biggest risk** |
@@ -36,9 +37,9 @@ Goal: a tidy repo where every change is tested automatically.
 
 - [ ] Commit and push all current work (Prem's changes + Endless) to GitHub
 - [x] Stale build files: builds now empty their folder and write `.vite/manifest.json` (`vite.config.ts`); old copies in `dist/assets` / `dist-poki/assets` listed for deletion; `dist*/` is git-ignored
-- [x] One-command verification: `npm run verify` (typecheck, tests, 3 builds, all 6 browser tests incl. `grandma.py`, `chair.py` and `players.py`)
-- [ ] GitHub Actions workflow: `typecheck` → `test` → `build` → `build:poki` on every push and pull request — written, but still at `docs/ci.yml`; GitHub only runs it from `.github/workflows/ci.yml` (move it: `git mv docs/ci.yml .github/workflows/ci.yml`)
-- [ ] `players.py` "brace + tilting chair" hand check is flaky on slow software rendering
+- [x] One-command verification: `npm run verify` (typecheck, tests, 3 builds, all browser tests)
+- [ ] GitHub Actions workflow (`.github/workflows/ci.yml`): `typecheck`, `test`, the three builds and all ten browser suites on every push and pull request — tick when the first run on GitHub is green
+- [x] `players.py` hand checks no longer flaky on slow software rendering (they wait for states, not milliseconds)
 - [x] Fix the flaky two-window `tests/e2e/multiplayer.py` (now waits on game state instead of fixed timings)
 - [x] In-game FPS / ping overlay (toggle with `F3` or `?debug`)
 - [x] Error reporting: catch `window.onerror` / unhandled rejections and show a "something broke — reload" toast instead of a frozen screen
@@ -83,7 +84,7 @@ Goal: prove that carrying Grandma is funny and fair with real people before spen
 ### Feel features suggested by the design doc
 - [x] Drop-cause line after every fall, from simulation events, same for co-op guests
 - [ ] Ping / signal button for co-op without voice (point at hazard, "steady!")
-- [ ] Results screen: stars, time, drops, one highlight (last-second catch, wig rescue)
+- [x] Results screen: stars, time, drops, one highlight (last-second catch, wig rescue), taken only from simulation events
 - [ ] Reset request in co-op needs team agreement
 
 **Done when:** targets above are met and the team agrees the core loop is fun with placeholder art.
@@ -102,7 +103,8 @@ Goal: enough game for 20–40 minutes of story plus endless replay.
 - [ ] **Ch 4 — Bingo Night:** sweeping spotlight rigs, prize trolleys, carry Grandma to her seat for the final call
 - [ ] Star rules per chapter: 1★ finish, 2★ within drop allowance, 3★ clean run under par time
 - [ ] Per-chapter best times and stars saved (`storage/ProgressManager.ts`)
-- [ ] Ending scene + credits
+- [ ] Ending scene
+- [x] Credits screen (please check the names and roles)
 
 ### Endless additions
 - [ ] More themes (rain/night street, festival, railway crossing with a gate and train)
@@ -110,7 +112,7 @@ Goal: enough game for 20–40 minutes of story plus endless replay.
 - [ ] Two-way crossing with a central median (stop halfway)
 - [ ] Weather pass: rain = slippery patches, night = headlights only
 - [x] Endless milestones (100, 250, 500, 750, 1000 m, then every 500) with a Grandma line
-- [ ] Endless end-of-run summary card
+- [x] Endless end-of-run summary card (distance against your best, six numbers, best moment)
 
 ### Challenge runs (after Story is fun)
 - [ ] No-drop run, cookie route, timed run on existing maps
@@ -146,7 +148,7 @@ Goal: replace placeholders with original Blender models without breaking physics
 - [x] Carrier walk/brace/strain poses; stumble and knockdown (14 shared clips in `carrier_anims.glb`; hands held on the handles by `PlayerAnimator` IK)
 - [x] Grandma idle, grip armrests on near miss, cheer on save, sneeze wind-up, sleeping (+ blink, angry/tantrum, wake-up)
 - [x] Camera framing keeps the team and the next hazard visible; reduced motion follows the device setting
-- [ ] In-game shake / reduced-motion options
+- [x] In-game shake / reduced-motion options
 
 **Done when:** no placeholder models remain in Chapter 1 and Endless; FPS on the target phone is unchanged or better.
 
@@ -157,7 +159,9 @@ Goal: replace placeholders with original Blender models without breaking physics
 - [ ] Replace or improve synth SFX: wood creak, grunts, catch "whoomp", horns (car/lorry/bike each different), crowd at bingo
 - [ ] Grandma voice lines (original recordings or improved babble) with subtitles
 - [ ] Music per chapter + endless; music ducks during a close save
-- [ ] Particles: dust on drops, confetti on finish, sweat drops on low grip, skid marks
+- [x] Mix of the existing sounds: loudness follows the hit, horns and fanfares never pile up, low-grip warning backs off, pause/mute/hidden tab handled
+- [x] Particles: running dust, bumps, sweat on low grip, crumbs, confetti (pooled, at most 160)
+- [ ] Skid marks
 - [ ] Slow-motion moment on a last-second catch (visual only; sim stays fixed-step)
 
 **Done when:** testers can play with eyes on the chair and hear what's happening (danger, gap, save).
@@ -166,13 +170,16 @@ Goal: replace placeholders with original Blender models without breaking physics
 
 ## Milestone 5 — UI, settings & accessibility (≈ 1–2 weeks)
 
-- [ ] Clear title flow: **Play Solo**, **Play With Friends**, Chapters, Endless, Settings
-- [ ] Settings: volume sliders, camera sensitivity, invert Y, shake, reduced motion, subtitles size, graphics quality (low/medium/high), language
+- [x] Clear title flow: **Play Solo**, **Play With Friends**, route cards, Settings, Controls, Awards, Credits (chapters come with Milestone 2)
+- [x] Settings: volume sliders, camera speed, shake, reduced motion, subtitles on/off, graphics quality (auto/low/medium/high), reset; saved on the device
+- [ ] Settings: invert Y, subtitle size, language
+- [x] Every menu works by keyboard alone (focus ring, arrows, Enter, Escape)
 - [ ] Key rebinding; gamepad support (Gamepad API)
-- [ ] Colour-blind-safe handle markers (shapes as well as colours)
-- [ ] Pause menu that works in co-op (host pause vs personal menu)
+- [x] Team shapes ▲ ● ■ ◆ as well as colours, on the floor, in the grip list and in the lobby
+- [x] Pause menu that works in co-op (a personal menu that says the game keeps going; no host pause)
 - [ ] Localisation framework (strings in one file); English first, Hindi/Telugu later
-- [ ] All touch targets ≥ 44 px; test portrait and landscape
+- [x] All main touch targets ≥ 44 px, portrait and landscape, on 9 simulated screen sizes
+- [ ] The same on real phones, including notches and home bars
 
 **Done when:** a new player never needs to ask "how do I…?".
 
@@ -202,7 +209,8 @@ Targets: 60 fps on a mid-range laptop, 30+ fps on a 3-year-old Android phone, fi
 - [ ] Code-split: load chapters and GLBs on demand
 - [ ] Remove per-frame allocations in `Renderer.updateCamera` and `Simulation`
 - [ ] Instanced meshes for repeated scenery; texture atlas; KTX2 textures
-- [ ] Quality presets drive pixel ratio, shadows, draw distance
+- [x] Quality presets drive pixel ratio, shadows and particles
+- [ ] …and draw distance
 - [ ] Update `docs/PERFORMANCE.md` with real numbers
 
 **Done when:** targets met on all three devices.

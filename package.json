@@ -14,7 +14,7 @@
     "report:feel": "rolldown scripts/feel-report.ts --platform node --format esm --file .cache/feel-report.mjs && node .cache/feel-report.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "python3 tests/e2e/smoke.py && python3 tests/e2e/endless.py && python3 tests/e2e/multiplayer.py && python3 tests/e2e/grandma.py && python3 tests/e2e/chair.py && python3 tests/e2e/players.py && python3 tests/e2e/vehicles.py && python3 tests/e2e/environment.py && python3 tests/e2e/firsttime.py",
+    "test:e2e": "python3 tests/e2e/smoke.py && python3 tests/e2e/endless.py && python3 tests/e2e/multiplayer.py && python3 tests/e2e/grandma.py && python3 tests/e2e/chair.py && python3 tests/e2e/players.py && python3 tests/e2e/vehicles.py && python3 tests/e2e/environment.py && python3 tests/e2e/firsttime.py && python3 tests/e2e/presentation.py",
     "verify": "npm run typecheck && npm test && npm run build && npm run build:poki && npm run build:single && npm run test:e2e"
   },
   "dependencies": {

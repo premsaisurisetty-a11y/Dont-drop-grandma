@@ -25,6 +25,7 @@ export class TouchInput {
   stabilise = false;
   camDX = 0;
   camDY = 0;
+  private jumpTapped = false;
   private grabQueued = false;
   private carrying = false;
   private letGoTimer: number | null = null;
@@ -65,7 +66,7 @@ export class TouchInput {
       el.addEventListener('touchend', end);
       el.addEventListener('touchcancel', end);
     };
-    btn('t-jump', () => (this.jump = true), () => (this.jump = false));
+    btn('t-jump', () => (this.jump = this.jumpTapped = true), () => (this.jump = false));
     btn(
       't-grab',
       () => {
@@ -162,8 +163,15 @@ export class TouchInput {
     this.dropStick();
     this.cancelLetGo();
     this.camId = null;
-    this.jump = this.stabilise = this.grabQueued = false;
+    this.jump = this.jumpTapped = this.stabilise = this.grabQueued = false;
     for (const id of ['t-jump', 't-grab', 't-steady', 't-run']) document.getElementById(id)?.classList.remove('down');
+  }
+
+  /** True once per tap on JUMP, even if the finger is already up again. */
+  takeJumpTap(): boolean {
+    const had = this.jumpTapped;
+    this.jumpTapped = false;
+    return had;
   }
 
   /** While you hold a handle the GRAB button becomes "hold to let go". */

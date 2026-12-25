@@ -2,27 +2,28 @@ import type { RunStats } from '../core/types';
 import type { Volumes } from '../audio/AudioManager';
 import { isDifficulty, type Difficulty } from '../config/difficulty';
 import { cleanSettings, defaultSettings, type Settings } from '../config/settings';
+import type { IconName } from '../ui/icons';
 
 export interface Achievement {
   id: string;
   name: string;
   desc: string;
-  icon: string;
+  icon: IconName;
 }
 
 export const ACHIEVEMENTS: Achievement[] = [
-  { id: 'first', name: 'First Delivery', desc: 'Get Grandma to the bingo hall', icon: '📦' },
-  { id: 'favourite', name: "Grandma's Favourite", desc: 'Earn 3 stars', icon: '⭐' },
-  { id: 'nodrop', name: 'No Drop Master', desc: 'Finish without a single drop', icon: '🧤' },
-  { id: 'teamwork', name: 'Perfect Teamwork', desc: 'Teamwork score of 90+', icon: '🤝' },
-  { id: 'hero', name: 'Emergency Hero', desc: 'Catch a slipping Grandma', icon: '🦸' },
-  { id: 'wig', name: 'Wig Rescuer', desc: "Bring back Grandma's flying wig", icon: '💇' },
-  { id: 'cookies', name: 'Cookie Collector', desc: 'Grab every cookie in one run', icon: '🍪' },
-  { id: 'speedy', name: 'Speedy Delivery', desc: 'Finish the route in under 105 seconds', icon: '⚡' },
-  { id: 'zen', name: 'Zero Rage Run', desc: 'Finish without Grandma getting annoyed (rage < 25)', icon: '😇' },
-  { id: 'squad', name: 'Full Squad', desc: 'Finish with a team of four', icon: '👨‍👩‍👧‍👦' },
-  { id: 'marathon', name: 'Marathon Gran', desc: 'Carry Grandma 500 m in Endless', icon: '🏃' },
-  { id: 'ultra', name: 'Ultra Gran', desc: 'Carry Grandma 1,000 m in Endless', icon: '🏅' },
+  { id: 'first', name: 'First Delivery', desc: 'Get Grandma to the bingo hall', icon: 'home' },
+  { id: 'favourite', name: "Grandma's Favourite", desc: 'Earn 3 stars', icon: 'star' },
+  { id: 'nodrop', name: 'No Drop Master', desc: 'Finish without a single drop', icon: 'hands' },
+  { id: 'teamwork', name: 'Perfect Teamwork', desc: 'Teamwork score of 90+', icon: 'friends' },
+  { id: 'hero', name: 'Emergency Hero', desc: 'Catch a slipping Grandma', icon: 'bolt' },
+  { id: 'wig', name: 'Wig Rescuer', desc: "Bring back Grandma's flying wig", icon: 'wig' },
+  { id: 'cookies', name: 'Cookie Collector', desc: 'Grab every cookie in one run', icon: 'cookie' },
+  { id: 'speedy', name: 'Speedy Delivery', desc: 'Finish the route in under 105 seconds', icon: 'clock' },
+  { id: 'zen', name: 'Zero Rage Run', desc: 'Finish without Grandma getting annoyed (rage < 25)', icon: 'calm' },
+  { id: 'squad', name: 'Full Squad', desc: 'Finish with a team of four', icon: 'person' },
+  { id: 'marathon', name: 'Marathon Gran', desc: 'Carry Grandma 500 m in Endless', icon: 'road' },
+  { id: 'ultra', name: 'Ultra Gran', desc: 'Carry Grandma 1,000 m in Endless', icon: 'trophy' },
 ];
 
 export interface Progress {
@@ -42,6 +43,8 @@ export interface Progress {
   tutorial: 'new' | 'done';
 }
 
+export const defaultVolumes = (): Volumes => ({ master: 0.8, music: 0.6, sfx: 0.9, voice: 0.9, muted: false });
+
 const KEY = 'ddg.progress.v1';
 
 const defaults = (): Progress => ({
@@ -54,7 +57,7 @@ const defaults = (): Progress => ({
   achievements: [],
   aiTeammates: 1,
   tutorial: 'new',
-  volumes: { master: 0.8, music: 0.6, sfx: 0.9, voice: 0.9, muted: false },
+  volumes: defaultVolumes(),
   settings: defaultSettings(),
 });
 
@@ -78,7 +81,7 @@ export class ProgressManager {
           this.data.tutorial = 'done';
         if (this.data.tutorial !== 'done') this.data.tutorial = 'new';
       }
-      this.data.volumes = { ...defaults().volumes, ...this.data.volumes };
+      this.data.volumes = { ...defaultVolumes(), ...this.data.volumes };
       this.data.settings = cleanSettings(this.data.settings);
       if (!isDifficulty(this.data.difficulty)) this.data.difficulty = 'normal';
       this.data.routeRecords ??= {};
@@ -97,9 +100,9 @@ export class ProgressManager {
     }
   }
 
-  /** Restore audio and visual settings without clearing records, awards, or the volumes object reference. */
+  /** Settings screen → "Reset to default": sound, picture and motion. Records and awards are kept. */
   resetSettings(): void {
-    Object.assign(this.data.volumes, defaults().volumes);
+    Object.assign(this.data.volumes, defaultVolumes()); // the audio manager holds this same object
     this.data.settings = defaultSettings();
     this.save();
   }

@@ -4,6 +4,11 @@ dist-single/
 dist-poki/
 shots/
 *.log
+*.tmp
+
+# Local safety copies and the Cloudflare tool's scratch folder
+_backups/
+.wrangler/
 
 # Blender backups and Python caches
 *.blend1

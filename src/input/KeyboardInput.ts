@@ -1,10 +1,12 @@
 import { emptyInput, type PlayerInput } from '../core/types';
+import { JumpBuffer } from './JumpBuffer';
 import type { TouchInput } from './TouchInput';
 
 /** Keyboard + mouse. Converts camera-relative WASD into a world-space PlayerInput. */
 export class KeyboardInput {
   private down = new Set<string>();
   private pressed = new Set<string>();
+  private jump = new JumpBuffer();
   private seq = 0;
   mouseDX = 0;
   mouseDY = 0;
@@ -20,11 +22,17 @@ export class KeyboardInput {
         return;
       }
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
-      if (!this.down.has(e.code)) this.pressed.add(e.code);
+      if (!this.down.has(e.code)) {
+        this.pressed.add(e.code);
+        if (e.code === 'Space') this.jump.press();
+      }
       this.down.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.down.delete(e.code));
-    window.addEventListener('blur', () => this.down.clear());
+    window.addEventListener('blur', () => {
+      this.down.clear();
+      this.jump.clear();
+    });
     canvas.addEventListener('click', () => {
       if (document.pointerLockElement !== canvas) try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* sandboxed frames may refuse pointer lock */ }
     });
@@ -68,7 +76,8 @@ export class KeyboardInput {
     }
     inp.moveX = x;
     inp.moveZ = z;
-    inp.jump = this.down.has('Space') || !!touch?.jump;
+    if (touch?.takeJumpTap()) this.jump.press();
+    inp.jump = this.jump.step(this.down.has('Space') || !!touch?.jump);
     inp.sprint = this.down.has('ShiftLeft') || this.down.has('ShiftRight') || !!touch?.sprint;
     inp.stabilise = this.down.has('KeyQ') || !!touch?.stabilise;
     inp.grip = gripPressed;
@@ -78,6 +87,7 @@ export class KeyboardInput {
   reset(): void {
     this.down.clear();
     this.pressed.clear();
+    this.jump.clear();
     this.mouseDX = this.mouseDY = 0;
     this.dragging = false;
   }

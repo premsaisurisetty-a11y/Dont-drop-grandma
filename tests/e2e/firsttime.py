@@ -194,7 +194,11 @@ with sync_playwright() as p:
 
     print('# Why did she fall? + quick retry + Endless')
     pg = open_page(**DESK)
+    # Endless picks a new route every time, and on about one in thirteen a market stall stands right where this
+    # walks past 100 m. Always use route 7, which is clear there: walking blindly into a stall is a different test.
+    pg.evaluate("() => { const s = window.__ddg.sim, set = s.setCourse.bind(s); s.setCourse = (mode, seed, keep) => set(mode, mode === 'endless' ? 7 : seed, keep); s.setCourse('endless', 7); s.resetToMenu() }")
     pg.click('#btn-play'); pg.evaluate(CALM); pg.keyboard.press('KeyE'); until(pg, CARRY)
+    check(pg.evaluate("() => window.__ddg.sim.seed") == 7, 'on the fixed route')
     pg.evaluate("() => { const s = window.__ddg.sim; s.players[1].grip = -1; }"); until(pg, "() => window.__ddg.sim.players[1].lastRelease === 'grip'", 5)
     pg.evaluate("() => window.__ddg.sim.chair.applyTorqueImpulse({x:0,y:0,z:800}, true)")
     pg.locator('#screen-fail.visible').wait_for(timeout=20000)

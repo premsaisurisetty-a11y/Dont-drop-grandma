@@ -264,7 +264,8 @@ with sync_playwright() as p:
     for build in ('dist-poki', 'dist-single'):
         if not os.path.exists(os.path.join(REPO, build, 'index.html')):
             check(False, f'{build} is missing: run its build first'); continue
-        g = open_page(URL.replace('/dist/', f'/{build}/'), wait=False)
+        # offline Poki SDK, like the other suites: the live script must not decide a test
+        g = open_page(URL.replace('/dist/', f'/{build}/'), wait=False, before=lambda g: g.route('https://game-cdn.poki.com/**', lambda r: r.abort()))
         g.wait_for_function("document.body.classList.contains('menu') && document.getElementById('screen-title').classList.contains('visible')", timeout=60000); g.wait_for_timeout(600)
         g.click('#btn-settings'); g.focus('#vol-music'); g.keyboard.press('ArrowLeft'); pick(g, 'quality', 'low'); g.wait_for_timeout(100)
         s = g.evaluate(SAVED); g.click('#btn-settings-back')

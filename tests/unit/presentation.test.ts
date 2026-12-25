@@ -322,6 +322,20 @@ describe('sound mix', () => {
     expect(loud(1)).toBeGreaterThan(loud(0.3) * 2);
   });
 
+  it('a sound the browser refuses does not leave the next ones quiet', () => {
+    const { a, ctx, peaks } = fakeAudio();
+    const make = ctx.createOscillator;
+    ctx.createOscillator = () => {
+      throw new Error('refused');
+    };
+    expect(() => a.play('checkpoint', { gain: 0.01 })).toThrow();
+    ctx.createOscillator = make;
+    ctx.currentTime += 5;
+    peaks.length = 0;
+    a.play('checkpoint');
+    expect(Math.max(...peaks)).toBeGreaterThan(0.05);
+  });
+
   it('mute, volume, pause and the danger dip all reach the speakers', () => {
     const { a, raw } = fakeAudio();
     const music = raw.bus.music!.gain.value;

@@ -31,6 +31,7 @@ export const TUNING = {
     airAccel: 3,
     jumpVelocity: 6.8,
     jumpCooldown: 0.35,
+    jumpBuffer: 0.1, // s a tap on JUMP is remembered, so slow frames can't swallow it (must stay below jumpCooldown)
     handHeight: 0.15, // hand target above capsule centre
     reach: 0.4, // hand target towards the chair
     grabRange: 1.5,

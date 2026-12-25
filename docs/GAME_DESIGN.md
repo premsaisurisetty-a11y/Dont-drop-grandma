@@ -90,7 +90,7 @@ The practice slip gives 6 s; after three misses it moves on. In Endless the firs
 | Slipping | carriers brace, amber grips | timer plus two ticks: steady held, chair level | quickening heartbeat, music dips | STEADY and stand still |
 | Off the chair | bouncing arrow on the nearest free handle | "Run back to a handle!" | | GRAB |
 
-Grandma's face: she looks away from the camera, so her real face is drawn live in a small HUD window (an emoji on slow devices).
+Grandma's face: she looks away from the camera, so her real face is drawn live in a small HUD window (a drawn face on slow devices).
 The gameplay camera is never taken away.
 
 ### Why did she fall?
@@ -146,3 +146,61 @@ Normal keeps its near-disasters (clumsy player: 67 → 75 emergencies, 55 → 51
 - **Milk spills** are never followed straight away by the truck, balls, doors or a road: the rear carriers had no footing exactly when timing mattered.
 - Surprises never start while the chair is on a road.
 - The ramp itself (more and faster obstacles over 25 chunks) is unchanged.
+
+### Endless routes: can everything be got through? (Dec 2026)
+
+A browser test that only holds W could not reach 100 m on 3 of routes 1 to 40 (seeds 2, 31, 37). All three put a weave (stall, then planter) across the 100 m mark. The way through was open; the test never steered. **No generation change was made.**
+
+| Check (`tests/integration/routes.test.ts`, fixed seeds) | Result |
+|---|---|
+| Layout of 1,600 chunks: room for chair and carriers plus 25 cm on every side, without turning the chair | all passable |
+| What blocks a team that only walks straight on | the weave, and nothing else |
+| 540 chunks walked with real physics, three lives each | 540 passed, 537 on the first try |
+| The three routes above, walked with steering | all passed on the first try |
+| Weaves walked with full key presses only, 6 decisions a second, 0.2 s late | 93% passed within three lives |
+
+These are simulated walkers, not human playtests. The tightest spot is the turn between stall and planter: 4.5 m long for a team 3.8 m long, so players need to slow down there. Watch it in the first playtests.
+
+## Jump input (Dec 2026)
+
+| Value | Before | Now | Reason |
+|---|---|---|---|
+| `player.jumpBuffer` | none | 0.1 s | A tap on JUMP that began and ended inside one slow frame was never seen. Reproduced in 6 of 12 tries on a loaded machine; exact timing in `tests/integration/jumpinput.test.ts` |
+
+Jump speed (6.8), gravity (-20) and cooldown (0.35 s) are unchanged, and a tapped jump reaches exactly the same height as a held
+one. The memory is shorter than the cooldown, so one tap is never two jumps. It also means a tap up to 0.1 s before landing counts.
+Holding JUMP still repeats the jump on every landing, as before.
+
+## Interface and presentation (as built, Dec 2026)
+
+### Look
+- **Colours.** Plum `#4a2a6b` and lavender `#cdb4ea` from Grandma's cardigan, warm cream paper `#fff7ea`, golden yellow `#ffc93c` for the one main action on a screen, coral `#f2644f` / `#c23a27` for danger only. Dark plum `#2b1840` for every outline.
+- **Shapes.** Thick outlines, rounded panels and a hard little shadow that a button presses into. Type is Fredoka (SIL Open Font License, bundled, 30 KB). All icons, team badges and Grandma's drawn face are original SVG in `src/ui/icons.ts` and `GrandmaFace.ts`.
+- **Logo.** The word starts level and tips over, like the chair.
+
+### Screens
+| Screen | What it is for |
+|---|---|
+| Loading | Real progress and a line about Grandma's morning. Never held longer than the loading takes; after 10 s the game starts with built-in models |
+| Menu | The real game world behind it, with Grandma held up by all four carriers. Every 8 seconds somebody nearly loses her. One tap to play |
+| HUD | Left: her face, rage. Middle: lives and distance, or the way to bingo, and one goal. Right: balance and grips. Clock, cookies and best sit small in the corner. The keys reminder leaves after 14 s |
+| Drop | What happened and what to try. The full numbers wait for the end of the run |
+| Results | Distance against your best (or stars and what the next one needs), six numbers, one best moment if there was one |
+| Room | Code, invite link, four places with shape + colour, ready state, crown for the host, live connection line |
+
+### Best moment
+Chosen from what the simulation announced in this run, highest first: last-second catch (with the real time left), wig rescued by a player, every cookie, close shaves (lorry over bike over car), catches, then the longest stretch without a drop (80 m or more). An uneventful run shows none.
+
+### Emphasis
+Dust from running feet, chips from bumps, sweat when a grip is under 45%, crumbs from cookies, confetti either side of the team at checkpoints, milestones, a new best and the finish, a gold ring for a catch, and steady coral edges while she slips. Camera shake is at most 9 cm at 100%. None of it touches the simulation, and with reduced motion nothing flies, shakes or sways.
+
+### Sound mix (existing sounds, new rules)
+| Sound | Before | Now | Why |
+|---|---|---|---|
+| Bump | Same loudness always | 30% for a brush, 100% for a crash | A tap on the sofa sounded like a lorry |
+| Low grip | Every 1.1 s | 1.4 s, then 2.1, 2.8, 3.5 s, and silent under the heartbeat | A warning you can't stop hearing stops being one |
+| Horns | Crossing and near-miss could overlap | One at a time, 1.6 s apart | Two horns for one car |
+| Drop in Endless | Full sad trombone each life | Short smack; trombone only when the run ends | Quicker retry, bigger ending |
+| Teammates grabbing | Silent | 30% | You hear the team take hold |
+| Music slider | Left the hi-hat playing | Silences all of the music | It was on the wrong channel |
+| Pause, hidden tab | Nothing changed | Tune far away, voices off; hidden tab fully silent, solo run pauses | Expected behaviour |

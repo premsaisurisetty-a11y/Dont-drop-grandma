@@ -44,6 +44,32 @@ def until(page, js, timeout_s=15, every_ms=120):
         page.wait_for_timeout(every_ms)
     return False
 
+def frames(page, n):
+    """Let the game draw n more frames, however long that takes on this machine."""
+    page.evaluate("(n) => new Promise(done => { const f = () => (n-- > 0 ? requestAnimationFrame(f) : done()); f() })", n)
+def settled(page):
+    """Wait until your character has finished turning (a teleport makes it swing round to the chair)."""
+    page.evaluate("""() => new Promise(done => { const m = window.__ddg.renderer.players[0].root; let last = NaN, still = 0, k = 0;
+      const f = () => { still = Math.abs(m.rotation.y - last) < 0.003 ? still + 1 : 0; last = m.rotation.y; still >= 3 || ++k > 600 ? done() : requestAnimationFrame(f) }; f() })""")
+
+# Writes down what your character does, frame by frame and step by step, so that nothing depends on
+# looking at the right moment: `clips` is every change of clip, `jumps` counts real take-offs.
+WATCH = """() => { const d = window.__ddg, s = d.sim, me = s.human; if (window.__w) return; const w = window.__w = { clips: [], jumps: 0 };
+  const step = s.step.bind(s); s.step = (i) => { const before = me.jumpTimer; const r = step(i); if (me.jumpTimer > before) w.jumps++; return r };
+  let base, shot; const f = () => { const a = d.renderer.glbPlayers[0].animator;
+    if (a.currentBase !== base) w.clips.push(base = a.currentBase);
+    if (a.currentOneShot !== shot) { shot = a.currentOneShot; if (shot) w.clips.push(shot) }
+    requestAnimationFrame(f) }; f() }"""
+# on the ground, on their feet, able to jump, nothing playing
+READY = """() => { const p = window.__ddg.sim.human, a = window.__ddg.renderer.glbPlayers[0].animator;
+  return p.onGround && p.jumpTimer <= 0 && p.stun <= 0 && Math.abs(p.body.linvel().y) < 0.05 && a.currentBase === 'Idle' && !a.currentOneShot }"""
+# a tap that is over before the next frame can look at the keyboard: the worst case on a slow device
+SAME_FRAME_TAP = "() => { for (const type of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(type, { code: 'Space', bubbles: true, cancelable: true })) }"
+def played(page, *clips, timeout_s=30):
+    """True once these clips have all played, in this order, since the log was last cleared."""
+    return until(page, "() => { let i = 0; for (const c of window.__w.clips) if (c === %s[i]) i++; return i === %d }" % (json.dumps(clips), len(clips)), timeout_s, 30)
+def fresh_log(page): page.evaluate("() => { window.__w.clips.length = 0; window.__w.jumps = 0 }")
+
 FOCUS = """() => { const r = window.__ddg.renderer, s = window.__ddg.sim; const p = s.human.track.p;
   const v = { x: p.x, y: p.y, z: p.z }; const c = r.camera.position.clone().set(v.x, v.y, v.z).project(r.camera);
   return c.z < 1 ? { x: (c.x + 1) / 2 * innerWidth, y: (1 - c.y) / 2 * innerHeight } : null }"""
@@ -66,6 +92,8 @@ INFO = """() => { const r = window.__ddg.renderer, s = window.__ddg.sim;
       base: a ? a.currentBase : null, shot: a ? a.currentOneShot : null, ik: a ? a.ikWeight : 0,
       err: a ? Math.max(...a.handError) : null, handle: p.handle, marker: r.teamMarkers[i].userData.shape,
       markerVisible: r.teamMarkers[i].visible } }) }"""
+# everybody's hands have finished moving onto the handles
+IK_ON = "() => window.__ddg.renderer.glbPlayers.every(g => g.animator.ikWeight > 0.95)"
 # Wrist-to-grip distance from the actual bones to the handle point on the chair as drawn (the chair
 # group follows the interpolated simulation pose), plus how far the physics tether is stretched.
 # Hands stay on the grip within the tether's normal slack; beyond it (a carrier pulling away, heading
@@ -87,7 +115,7 @@ def start(page, url, route=None, team=None, tap=False):
     (page.tap if tap else page.click)('#btn-play')
     page.wait_for_function("window.__ddg.sim.phase === 'playing'", timeout=20000)
     page.wait_for_function("window.__ddg.sim.players.every((p, i) => window.__ddg.renderer.glbPlayers[i])", timeout=20000)
-    page.wait_for_timeout(500)
+    frames(page, 4)
 
 stretched = {'frames': 0, 'beyond': 0}
 def sample_hands(page, seconds, every_ms=100):
@@ -149,7 +177,7 @@ with sync_playwright() as p:
     shot(pg, 'p03_squad_start')
     pg.keyboard.press('KeyE')
     check(until(pg, "() => window.__ddg.sim.carriers().length === 4", 20), 'all four holding the chair')
-    pg.wait_for_timeout(800)
+    until(pg, IK_ON, 20)
     e, d, n = sample_hands(pg, 1.0)
     check(n > 0 and e < 0.03, f'all four: wrists on the grips (≤ {e * 100:.1f} cm)')
     shot(pg, 'p04_squad_holding')
@@ -170,7 +198,7 @@ with sync_playwright() as p:
     measures['sprint_turn'] = [e, d]
     shot(pg, 'p06_carry_sprint_turn')
     pg.keyboard.up('KeyA'); pg.keyboard.down('KeyD')
-    pg.wait_for_timeout(500)
+    frames(pg, 4)
     # change direction: walk backwards
     pg.keyboard.up('KeyD'); pg.keyboard.up('ShiftLeft'); pg.keyboard.up('KeyW'); pg.keyboard.down('KeyS')
     e, d, n = sample_hands(pg, 1.2)
@@ -188,10 +216,10 @@ with sync_playwright() as p:
     measures['brace'] = [e, d, tilt]
     shot(pg, 'p07_brace')
     pg.evaluate("() => { window.__force = {} }")
-    pg.wait_for_timeout(800)
+    frames(pg, 4)
     # checkpoint reset: everyone back on the handles
     pg.evaluate("() => window.__ddg.sim.restartFromCheckpoint()")
-    pg.wait_for_timeout(1200)
+    until(pg, "() => window.__ddg.sim.phase === 'playing' && window.__ddg.sim.carriers().length >= 2", 20); frames(pg, 4)
     check(all(x['glb'] for x in pg.evaluate(INFO)), 'checkpoint reset keeps the Blender carriers')
     pg.close()
 
@@ -204,11 +232,11 @@ with sync_playwright() as p:
         if not free:  # the bot holds it: let go of the bot's handle for this check
             pg.evaluate(f"() => {{ const s = window.__ddg.sim; const b = s.players.find(p => p.handle === '{hid}'); if (b) s.release(b, 'manual') }}")
         pg.evaluate(f"() => {{ const s = window.__ddg.sim, p = s.standSpot('{hid}'); s.human.body.setTranslation(p, true); s.human.body.setLinvel({{x:0,y:0,z:0}}, true); s.human.track.p = {{...p}}; s.human.track.prevP = {{...p}} }}")
-        pg.wait_for_timeout(250)
+        frames(pg, 3)
         pg.keyboard.press('KeyE')
         got = until(pg, f"() => window.__ddg.sim.human.handle === '{hid}'", 4)
         grabbed = until(pg, "() => window.__ddg.renderer.glbPlayers[0].animator.ikWeight > 0.95", 3)
-        pg.wait_for_timeout(500)  # the teleported model finishes turning to face the chair
+        settled(pg)  # the teleported model finishes turning to face the chair
         e, d, n = sample_hands(pg, 0.8)
         mine = [h for h in pg.evaluate(HANDS) if h['i'] == 0]
         check(got and grabbed and n > 0 and e < 0.03, f'{hid}: grabbed, hands on the grip (≤ {e * 100:.1f} cm)')
@@ -230,17 +258,27 @@ with sync_playwright() as p:
     pg.keyboard.up('ShiftLeft')
     check(until(pg, "() => window.__ddg.renderer.glbPlayers[0].animator.currentBase === 'Walk'", 5), 'walking plays Walk')
     pg.keyboard.up('KeyW')
-    pg.wait_for_timeout(300)
+    pg.evaluate(WATCH)
+    check(until(pg, READY, 30), 'standing still, ready to jump')
+    fresh_log(pg)
     pg.keyboard.press('Space')
-    check(until(pg, "() => window.__ddg.renderer.glbPlayers[0].animator.currentBase === 'Jump'", 3, 30), 'jump plays Jump')
+    check(played(pg, 'Jump'), 'jump plays Jump')
     shot(pg, 'p10_jump', close=False)
-    check(until(pg, "() => window.__ddg.renderer.glbPlayers[0].animator.currentOneShot === 'Land'", 3, 30), 'landing plays Land')
-    pg.wait_for_timeout(600)
+    check(played(pg, 'Jump', 'Land'), 'landing plays Land')
+    check(until(pg, READY, 30) and pg.evaluate("() => window.__w.jumps") == 1, 'one key press, one jump')
+    fresh_log(pg)
+    for _ in range(3):
+        pg.evaluate(SAME_FRAME_TAP)
+        until(pg, "() => window.__w.jumps > 0 && window.__ddg.sim.human.jumpTimer > 0", 5)
+        until(pg, READY, 30)
+    n = pg.evaluate("() => window.__w.jumps")
+    check(n == 3 and played(pg, 'Jump', 'Land', 'Jump', 'Land', 'Jump', 'Land', timeout_s=1), f'three taps too quick for any frame to see: {n} jumps, each one landed')
+    fresh_log(pg)
     pg.evaluate("() => { const s = window.__ddg.sim; s.knockPlayer(s.human, 1, 0) }")
-    check(until(pg, "() => window.__ddg.renderer.glbPlayers[0].animator.currentOneShot === 'Fall'", 3, 30), 'knocked into the air: Fall')
+    check(played(pg, 'Fall'), 'knocked into the air: Fall')
     shot(pg, 'p11_fall', close=False)
-    check(until(pg, "() => window.__ddg.renderer.glbPlayers[0].animator.currentOneShot === 'Recover'", 4, 30), 'gets back up: Recover')
-    check(until(pg, "() => ['Idle','Walk'].includes(window.__ddg.renderer.glbPlayers[0].animator.currentBase) && !window.__ddg.renderer.glbPlayers[0].animator.currentOneShot", 4), 'back to Idle afterwards')
+    check(played(pg, 'Fall', 'Recover'), 'gets back up: Recover')
+    check(until(pg, READY, 30) and pg.evaluate("() => window.__w.jumps") == 0, 'back to Idle afterwards, without a jump nobody asked for')
     pg.close()
 
     print('# Fallback: shared clips blocked -> procedural carriers')
@@ -250,7 +288,7 @@ with sync_playwright() as p:
     pg.wait_for_function('window.__ddg !== undefined', timeout=60000)
     pick(pg, 'route', 'endless'); pg.click('#btn-play')
     pg.wait_for_function("window.__ddg.sim.phase === 'playing'", timeout=20000)
-    pg.wait_for_timeout(800)
+    frames(pg, 6)
     info = pg.evaluate(INFO)
     check(all(not x['glb'] and not x['procHidden'] for x in info), 'clips blocked → the procedural carriers stay (no half-loaded models)')
     shot(pg, 'p12_fallback_procedural')
@@ -263,6 +301,10 @@ with sync_playwright() as p:
     start(pg, 'http://127.0.0.1:4191/index.html', tap=True)
     check(all(x['glb'] for x in pg.evaluate(INFO)), 'mobile: Blender carriers')
     shot(pg, 'p13_mobile', close=False)
+    pg.evaluate(WATCH); until(pg, READY, 30); fresh_log(pg)
+    pg.evaluate("""() => { const b = document.getElementById('t-jump'); for (const type of ['touchstart', 'touchend'])
+      b.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true })) }""")
+    check(played(pg, 'Jump', 'Land') and until(pg, READY, 30) and pg.evaluate("() => window.__w.jumps") == 1, 'mobile: a quick tap on JUMP is one jump')
     pg.close()
 
     print('# Poki build (no debug hooks there: check the files load and the game runs)')
@@ -273,8 +315,11 @@ with sync_playwright() as p:
     pg.goto('http://127.0.0.1:4192/index.html')
     pg.wait_for_selector('#btn-play', state='visible', timeout=60000)
     pg.click('#team-chips .chip[data-ai="3"]'); pg.click('#btn-play')
-    pg.wait_for_timeout(2500)
     want = ['carrier_0', 'carrier_1', 'carrier_2', 'carrier_3', 'carrier_anims']
+    for _ in range(200):
+        if all(k in loaded for k in want): break
+        pg.wait_for_timeout(100)
+    frames(pg, 4)
     check(all(loaded.get(k) == 200 for k in want), f'Poki build: carrier GLBs + shared clips load {loaded}')
     check(pg.is_hidden('#screen-title'), 'Poki build: game started')
     shot(pg, 'p13b_poki', close=False)
@@ -287,7 +332,7 @@ with sync_playwright() as p:
         info = pg.evaluate(INFO)
         pg.keyboard.press('KeyE')
         until(pg, "() => window.__ddg.sim.carriers().length === 4", 20)
-        pg.wait_for_timeout(600)
+        until(pg, IK_ON, 20)
         e, d, n = sample_hands(pg, 0.6)
         check(all(x['glb'] for x in info) and n > 0 and e < 0.03, f'{name} build: four Blender carriers, hands on the grips (≤ {e * 100:.1f} cm)')
         pg.close()
@@ -327,12 +372,12 @@ with sync_playwright() as p:
     B.wait_for_function("window.__ddg.match.started", timeout=10000)
     for x in (A, B):
         x.wait_for_function("window.__ddg.sim.players.length >= 2 && window.__ddg.sim.players.every((p, i) => window.__ddg.renderer.glbPlayers[i])", timeout=20000)
-    A.bring_to_front(); A.wait_for_timeout(800)
+    A.bring_to_front(); frames(A, 4)
     ia, ib = A.evaluate(INFO), B.evaluate(INFO)
     check([x['model'] for x in ia] == [x['model'] for x in ib], f"host and client draw the same characters {[x['model'] for x in ib]}")
     check(all(x['team'] == x['color'] for x in ib), 'client: team colours match the slots')
     check(until(B, "() => window.__ddg.sim.players.some(p => p.handle)", 10), 'client mirrors held handles')
-    B.bring_to_front(); B.wait_for_timeout(600)
+    B.bring_to_front(); until(B, IK_ON.replace('.every(g =>', '.every((g, i) => !window.__ddg.sim.players[i].handle ||'), 20)
     e, d, n = sample_hands(B, 1.0)
     check(n > 0 and e < 0.03, f"client: remote carriers' hands on the grips (≤ {e * 100:.1f} cm) — from snapshots, no new messages")
     shot(B, 'p14_multiplayer_client')
@@ -340,7 +385,7 @@ with sync_playwright() as p:
     B.close()  # the client leaves: a bot takes over slot 1
     A.bring_to_front()
     check(until(A, "() => window.__ddg.sim.players[1] && window.__ddg.sim.players[1].isAI", 15), 'a bot takes over the empty slot')
-    A.wait_for_timeout(600)
+    frames(A, 6)
     after = A.evaluate("() => { const r = window.__ddg.renderer; return r.glbPlayers[1] && r.glbPlayers[1].inst.object.uuid }")
     info = A.evaluate(INFO)
     check(info[1]['model'] == 'carrier_1' and before == after, 'bot replacement keeps the same character model (slot 1 = Blue)')

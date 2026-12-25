@@ -1,9 +1,11 @@
 import { clearView, framing, type Blocker } from './CameraRig';
 import { DangerCues } from './DangerCues';
-import { prefersReducedMotion } from '../ui/motion';
+import { MenuStage } from './MenuStage';
+import { Effects } from './Effects';
+import { qualityPlan, type Quality } from '../config/settings';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Simulation, SimPlayer, Tracked } from '../sim/Simulation';
+import { PLAYER_COLOURS, type Simulation, type SimPlayer, type Tracked } from '../sim/Simulation';
 import type { StaticBox } from '../maps/GrandmaHouse';
 import { TUNING as T } from '../config/tuning';
 import type { AssetInstance, AssetManager } from './AssetManager';
@@ -105,6 +107,12 @@ const LOOK_PAST = 0.9;
 /** Vehicles beyond the edge of the ground are not drawn (their lanes wrap round out there). */
 const TRAFFIC_VISIBLE = 23.5;
 const _look = new THREE.Vector3();
+const _spot = new THREE.Vector3();
+/** Camera shake at full strength: metres and radians. Small on purpose: it's a nudge, not an earthquake. */
+const SHAKE = { move: 0.09, roll: 0.022 };
+/** Where the menu's cast stands along the route (clear of furniture and planters on both routes). */
+const STAGE_AT = { endless: { x: 0, z: -0.4 }, endlessTall: { x: 0, z: -2.6 }, story: { x: 0, z: -3.1 } };
+const tallScreen = () => window.innerWidth < window.innerHeight && window.innerWidth <= 820;
 
 export class Renderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -161,7 +169,21 @@ export class Renderer {
   private pixelRatioCap: number;
   private t = 0;
   /** grip rings, lean arrows, handle beacon */
-  readonly cues = new DangerCues(prefersReducedMotion());
+  readonly cues = new DangerCues(false);
+  /** Grandma and the four carriers posed for the main menu */
+  readonly stage: MenuStage;
+  /** dust, bumps, sweat, crumbs, confetti */
+  readonly effects = new Effects();
+  /** a menu is open before the run: show the stage instead of the waiting team */
+  menuOpen = false;
+  /** reduced motion */
+  private still = false;
+  private shakeAmount = 0.5;
+  private trauma = 0;
+  private adapt = true;
+  /** metres each carrier has run since the last puff of dust, and seconds since the last sweat drop */
+  private strideLeft: number[] = [];
+  private sweatIn: number[] = [];
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -170,6 +192,7 @@ export class Renderer {
     readonly assets: AssetManager = createAssetManager(),
   ) {
     this.kit = new SceneryKit(assets);
+    this.stage = new MenuStage(assets);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.pixelRatioCap = Math.min(window.devicePixelRatio, 1.75);
     this.renderer.setPixelRatio(this.pixelRatioCap);
@@ -200,7 +223,7 @@ export class Renderer {
     hemi.layers.enable(PORTRAIT_LAYER);
     sun.layers.enable(PORTRAIT_LAYER);
     this.renderer.info.autoReset = false; // two passes per frame: count them together
-    this.scene.add(this.cues.root);
+    this.scene.add(this.cues.root, this.stage.root, this.effects.root);
 
     this.scene.add(this.levelRoot);
     this.buildCourse();
@@ -226,8 +249,69 @@ export class Renderer {
       const i = sim.players.findIndex((p) => p.id === playerId);
       this.glbPlayers[i]?.animator.onRelease(reason);
     });
+    this.wireEffects();
     window.addEventListener('resize', () => this.resize());
     this.resize();
+  }
+
+  /** What happened in the game → a little cartoon emphasis. Reads events only. */
+  private wireEffects(): void {
+    const ev = this.sim.events;
+    const fx = this.effects;
+    const chair = () => this.chair.position;
+    ev.on('impact', ({ speed }) => {
+      const force = Math.min(1, speed / 5);
+      const c = chair();
+      fx.impact(c.x, Math.max(0.25, c.y - 0.55), c.z, force);
+      this.shake(0.25 + 0.45 * force);
+    });
+    ev.on('knockback', ({ playerId }) => {
+      const m = this.players[this.sim.players.findIndex((p) => p.id === playerId)];
+      if (m) fx.impact(m.root.position.x, m.root.position.y + 0.2, m.root.position.z, 0.7);
+      if (playerId === this.sim.localIndex) this.shake(0.7);
+    });
+    ev.on('slipperHit', ({ playerId }) => {
+      const m = this.players[this.sim.players.findIndex((p) => p.id === playerId)];
+      if (m) fx.impact(m.root.position.x, m.root.position.y + 0.6, m.root.position.z, 0.2);
+    });
+    ev.on('fall', () => this.shake(0.5));
+    ev.on('failed', () => {
+      const g = this.grandmaHeadWorld;
+      fx.impact(g.x, 0.15, g.z, 0.9);
+      this.shake(0.8);
+    });
+    ev.on('caught', () => fx.caught(chair().x, chair().z));
+    ev.on('checkpoint', () => this.celebrate(26));
+    ev.on('milestone', () => this.celebrate(26));
+    ev.on('won', () => this.celebrate(70));
+    ev.on('course', () => fx.clear());
+  }
+
+  /** Confetti either side of the team (checkpoints, milestones, a new best, the finish). */
+  celebrate(amount: number): void {
+    const c = this.chair.position;
+    this.effects.confetti(c.x, 0.5, c.z, amount);
+  }
+
+  private shake(amount: number): void {
+    this.trauma = Math.min(1, this.trauma + amount);
+  }
+
+  /** The Settings screen's picture and motion choices. Takes effect at once. */
+  applySettings(o: { quality: Quality; still: boolean; shake: number }): void {
+    this.still = this.cues.still = this.effects.still = o.still;
+    this.shakeAmount = o.shake;
+    const q = qualityPlan(o.quality, window.devicePixelRatio);
+    this.adapt = q.adapt;
+    this.pixelRatioCap = q.ratio;
+    this.renderer.setPixelRatio(q.ratio);
+    this.effects.setLow(q.fewEffects);
+    this.sun.castShadow = q.shadows;
+    if (this.sun.shadow.mapSize.x !== q.shadowMap) {
+      this.sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null; // made again at the new size
+    }
   }
   private sun: THREE.DirectionalLight;
   /** sky dome + indoor/outdoor light mood */
@@ -799,12 +883,21 @@ export class Renderer {
 
     // chair
     lerpTrack(sim.chairTrack, alpha, _p, _q);
+    // the menu's cast stands in for the waiting team; the simulation's own pose is left alone
+    const onStage = this.menuOpen && sim.phase === 'ready';
+    this.stage.setActive(onStage);
+    if (onStage) {
+      this.stage.update(dt, this.still, this.stageSpot());
+      _p.copy(this.stage.chairPos);
+      _q.copy(this.stage.chairQuat);
+    }
     this.chair.position.copy(_p);
     this.chair.quaternion.copy(_q);
     const chairP = _p.clone();
     const chairQ = _q.clone();
 
     this.ensureGlbChair();
+    if (onStage) this.stage.pose(dt, this.chair);
     // grandma (the model's root follows the sim; animations only move bones under it)
     const g = sim.grandma;
     this.ensureGlbGrandma();
@@ -829,6 +922,7 @@ export class Renderer {
     // players
     this.syncPlayers();
     sim.players.forEach((p, i) => this.updatePlayer(p, this.players[i]!, alpha, i));
+    if (onStage) this.players.forEach((m, i) => (m.root.visible = this.teamMarkers[i]!.visible = false));
 
     // course + endless chunks
     this.syncCourse();
@@ -886,7 +980,8 @@ export class Renderer {
         this.scene.add(m.object);
         this.cookies.set(c, m);
       }
-      m.object.visible = !c.taken;
+      if (c.taken && m.object.visible && !onStage) this.effects.cookie(c.x, 0.65, c.z);
+      m.object.visible = !c.taken && !onStage;
       if (!m.mixer) {
         // procedural fallback: spin and bob in code (the GLB has an "Idle" clip for this)
         m.object.rotation.y = this.t * 2 + i;
@@ -920,12 +1015,12 @@ export class Renderer {
       const w = sim.handleWorld(h.id);
       const free = sim.isHandleFree(h.id);
       const near = Math.hypot(w.x - mp.x, w.z - mp.z) < T.player.grabRange + 0.5;
-      m.visible = free && !me.handle && near && (sim.phase === 'playing' || sim.phase === 'ready');
+      m.visible = !onStage && free && !me.handle && near && (sim.phase === 'playing' || sim.phase === 'ready');
       const gripMat = this.glbChair?.grips.get(h.id);
       if (gripMat) {
         const holder = sim.players.find((p) => p.handle === h.id) ?? null;
         const look = gripLook({
-          holderColor: holder ? holder.color : null,
+          holderColor: onStage ? PLAYER_COLOURS[i]! : holder ? holder.color : null,
           grip: holder ? holder.grip : 1,
           grabbable: m.visible,
           emergency: sim.grandma.emergency,
@@ -949,7 +1044,8 @@ export class Renderer {
       light.color.setHex(clear ? 0x62ea8e : 0xf25651);
     }
 
-    this.updateCamera(dt);
+    if (onStage) this.stageCamera();
+    else this.updateCamera(dt);
     // warm inside Grandma's house, bright afternoon outside (story); always outdoors in Endless
     this.atmosphere.set(sim.course === 'story' ? Math.min(1, Math.max(0, (chairP.z + 78) / 6)) : 0);
     this.atmosphere.follow(this.camera);
@@ -958,6 +1054,7 @@ export class Renderer {
     this.sun.position.set(chairP.x + 6, 14, chairP.z + 6);
     this.sun.target.position.set(chairP.x, 0, chairP.z);
     this.cues.update(dt, sim, this.chair, this.camera);
+    this.effects.update(dt);
     this.renderer.info.reset();
     this.renderer.render(this.scene, this.camera);
     this.portraitLive = this.drawPortrait();
@@ -988,6 +1085,7 @@ export class Renderer {
       marker.position.set(_p.x, _p.y - (T.player.radius + T.player.halfHeight) + 0.025, _p.z);
       marker.rotation.y = cur;
     }
+    if (this.sim.phase === 'playing') this.exertion(p, index, _p);
     this.ensureGlbPlayer(p, m, index);
     const glb = this.glbPlayers[index];
     if (glb) {
@@ -1025,6 +1123,24 @@ export class Renderer {
       poseSegment(forearm, elbow, wrist);
       hand.position.copy(wrist);
     });
+  }
+
+  /** Dust behind running feet, and a drop of sweat when a grip is going. */
+  private exertion(p: SimPlayer, index: number, at: THREE.Vector3): void {
+    const v = p.body.linvel();
+    const speed = Math.hypot(v.x, v.z);
+    let left = (this.strideLeft[index] ?? 0) - speed * this.frameDt;
+    if (left <= 0) {
+      left = 0.75;
+      if (p.onGround && speed > T.player.walkSpeed * 0.8) this.effects.dust(at.x, at.y - T.player.radius - T.player.halfHeight, at.z, v.x, v.z);
+    }
+    this.strideLeft[index] = left;
+    let wait = (this.sweatIn[index] ?? 0) - this.frameDt;
+    if (wait <= 0) {
+      wait = 0.28;
+      if (p.handle && p.grip < 0.45) this.effects.sweat(at.x, at.y + 0.85, at.z, Math.random() < 0.5 ? -1 : 1);
+    }
+    this.sweatIn[index] = wait;
   }
 
   /** Swap in this slot's Blender carrier once its GLB and the shared clips have loaded. */
@@ -1164,7 +1280,7 @@ export class Renderer {
   private grandmaVisualState(): GrandmaVisualState {
     const g = this.sim.grandma;
     return {
-      mood: g.mood,
+      mood: this.stage.active ? this.stage.mood : g.mood,
       tantrum: this.sim.tantrumTimer > 0,
       surprise: this.sim.surprises.current?.kind ?? null,
       emergency: g.emergency,
@@ -1194,7 +1310,7 @@ export class Renderer {
     const g = this.sim.grandma;
     const m = this.grandma;
     const t = this.t;
-    const mood = g.mood;
+    const mood = this.stage.active ? this.stage.mood : g.mood;
     let brow = 0;
     let mouthOpen = 0.4;
     let armUp = 0;
@@ -1327,8 +1443,57 @@ export class Renderer {
     const k = 1 - Math.exp(-dt * 8);
     this.camPos.lerp(desired, k);
     this.camLook.lerp(look, k);
+    if (this.camera.view) {
+      this.camera.fov = this.frame.fov;
+      this.camera.clearViewOffset(); // also refreshes the projection
+      if (this.still) {
+        this.camPos.copy(desired); // no swoop from the menu
+        this.camLook.copy(look);
+      }
+    }
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    this.trauma = Math.max(0, this.trauma - dt * 2.2);
+    const s = this.still ? 0 : this.trauma * this.trauma * this.shakeAmount;
+    if (s > 0.001) {
+      const t = this.t * 31;
+      this.camera.translateX(Math.sin(t) * SHAKE.move * s);
+      this.camera.translateY(Math.sin(t * 1.31 + 1) * SHAKE.move * s);
+      this.camera.rotateZ(Math.sin(t * 0.83 + 2) * SHAKE.roll * s);
+    }
+  }
+
+  private stageSpot(): { x: number; z: number } {
+    return this.sim.course === 'story' ? STAGE_AT.story : tallScreen() ? STAGE_AT.endlessTall : STAGE_AT.endless;
+  }
+
+  /**
+   * The menu's view: from the front, a little to one side, so all five faces show. The picture is
+   * slid sideways (or up, on a tall phone) with a view offset to leave room for the buttons.
+   */
+  private stageCamera(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const tall = tallScreen();
+    const drift = this.still ? 0 : Math.sin(this.t * 0.22) * 0.09;
+    const yaw = -0.36 + drift;
+    // indoors the back wall is close behind the camera
+    const dist = tall ? (this.sim.course === 'story' ? 6.9 : 9) : 6.6;
+    const at = this.stageSpot();
+    _spot.set(at.x, tall ? 1.3 : 1.42, at.z);
+    this.camPos.set(_spot.x + Math.sin(yaw) * dist, tall ? 2.6 : 2.15, _spot.z + Math.cos(yaw) * dist);
+    this.camLook.copy(_spot);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(_spot);
+    const fov = tall ? (this.sim.course === 'story' ? 64 : 52) : 42;
+    if (this.camera.fov !== fov) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
+    const dx = tall ? 0 : Math.round(w * (w <= 820 ? 0.24 : 0.2));
+    const dy = tall ? Math.round(h * 0.08) : 0;
+    this.camera.setViewOffset(w, h, -dx, dy, w, h);
+    this.trauma = 0;
   }
 
   /**
@@ -1383,6 +1548,7 @@ export class Renderer {
 
   /** Adaptive resolution: drop pixel ratio when frames are slow. */
   adaptQuality(fps: number): void {
+    if (!this.adapt) return;
     const cur = this.renderer.getPixelRatio();
     if (fps < 45 && cur > 0.75) this.renderer.setPixelRatio(Math.max(0.75, cur - 0.25));
     else if (fps > 58 && cur < this.pixelRatioCap) this.renderer.setPixelRatio(Math.min(this.pixelRatioCap, cur + 0.25));
