@@ -1,5 +1,5 @@
 import type { PlayerInput } from '../core/types';
-import type { Difficulty } from '../config/difficulty';
+import { isDifficulty, type Difficulty } from '../config/difficulty';
 import type { DropInfo } from '../sim/DropCause';
 
 /**
@@ -8,7 +8,7 @@ import type { DropInfo } from '../sim/DropCause';
  *
  * Channels: 'reliable' for lobby/control/events, 'unreliable' for inputs and snapshots.
  */
-export const PROTOCOL_VERSION = 3; // 3: drop causes, surprise phase/direction, near misses, milestones
+export const PROTOCOL_VERSION = 4; // 4: snapshots and inputs on their own unreliable channel over PeerJS; 3: drop causes, surprise phase/direction, near misses, milestones
 
 export interface LobbySlot {
   kind: 'human' | 'ai';
@@ -37,13 +37,84 @@ export const packButtons = (i: PlayerInput): number => (i.jump ? 1 : 0) | (i.spr
 export const unpackButtons = (b: number) => ({ jump: !!(b & 1), sprint: !!(b & 2), stabilise: !!(b & 4) });
 
 export const encode = (m: NetMessage): string => JSON.stringify(m);
+/** Longest message worth reading (characters). A snapshot is under 1,500. */
+const MAX_MESSAGE = 16_384;
+
+/** Reads one message from the network. Anything that isn't exactly a message of this game is null, never an error. */
 export function decode(data: unknown): NetMessage | null {
-  if (typeof data !== 'string') return null;
+  if (typeof data !== 'string' || data.length > MAX_MESSAGE) return null;
   try {
-    const m = JSON.parse(data) as NetMessage;
-    return m && typeof m === 'object' && 't' in m ? m : null;
+    const m = JSON.parse(data) as unknown;
+    return isMessage(m) ? m : null;
   } catch {
     return null;
+  }
+}
+
+// ── what a well-formed message looks like ──
+// The other end is another player's browser: it may be an old version, a half-broken connection or somebody
+// having a go. Physics and rendering must only ever be handed finite numbers in lists of the right length.
+
+type Bag = Record<string, unknown>;
+const bag = (v: unknown): v is Bag => typeof v === 'object' && v !== null && !Array.isArray(v);
+const num = (v: unknown, lo = -1e7, hi = 1e7): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+const int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && num(v, lo, hi);
+const text = (v: unknown, max = 200) => typeof v === 'string' && v.length <= max;
+const list = (v: unknown, length: number) => Array.isArray(v) && v.length === length && v.every((x) => num(x));
+const course = (v: unknown) => v === undefined || v === 'story' || v === 'endless';
+const slots = (v: unknown) =>
+  Array.isArray(v) && v.length >= 1 && v.length <= 4 &&
+  v.every((s) => bag(s) && (s.kind === 'human' || s.kind === 'ai') && (s.peer === null || text(s.peer)) && text(s.name, 60) && typeof s.ready === 'boolean');
+const PHASES = ['ready', 'playing', 'paused', 'falling', 'failed', 'won'];
+
+function isSnapshot(s: unknown): boolean {
+  return (
+    bag(s) &&
+    [s.tk, s.rt, s.tm, s.mt, s.r, s.ti, s.tt, s.cs].every((v) => num(v)) &&
+    [s.sd, s.ds, s.cc, s.dr].every((v) => int(v, 0, 2 ** 31)) &&
+    [s.w, s.co, s.ro].every((v) => v === 0 || v === 1) &&
+    int(s.cp, -1, 1e6) && int(s.su, -1, 20) &&
+    PHASES.includes(s.ph as string) &&
+    list(s.c, 10) && list(s.g, 8) && list(s.dh, 2) &&
+    Array.isArray(s.p) && s.p.length >= 1 && s.p.length <= 4 && s.p.every((p: unknown) => list(p, 11) && int((p as number[])[7], -1, 3)) &&
+    Array.isArray(s.ck) && s.ck.length <= 400 && s.ck.every((k: unknown) => num(k)) &&
+    (s.gb === undefined || list(s.gb, 7)) && (s.wb === undefined || list(s.wb, 7)) && (s.sx === undefined || list(s.sx, 3)) &&
+    (s.ld === undefined || isDrop(s.ld))
+  );
+}
+const isDrop = (d: unknown) => bag(d) && text(d.cause, 40) && typeof d.missedCatch === 'boolean' && num(d.tilt) && (d.what === undefined || text(d.what, 40)) && (d.playerId === undefined || int(d.playerId, 0, 3));
+
+/** Events whose contents are saved, spoken or measured, not just reacted to. */
+const isStats = (p: Bag) =>
+  Object.values(p).every((v) => typeof v !== 'number' || num(v)) && num(p.time, 0) && int(p.drops, 0, 1e6) && num(p.distance ?? 0, 0) && num(p.cookies ?? 0, 0);
+const EVENT_NEEDS: Record<string, (p: Bag) => boolean> = {
+  won: isStats,
+  runOver: isStats,
+  fall: isDrop,
+  failed: (p) => text(p.message, 300) && isDrop(p.drop),
+  dialogue: (p) => text(p.text, 300) && text(p.key, 60),
+  milestone: (p) => num(p.distance, 0),
+  impact: (p) => num(p.speed, 0),
+  emergency: (p) => num(p.window, 0),
+  cookie: (p) => num(p.count, 0) && num(p.total, 0),
+};
+
+function isMessage(m: unknown): m is NetMessage {
+  if (!bag(m)) return false;
+  switch (m.t) {
+    case 'HELLO': return num(m.v); // an older game may send more or less than this, and has to be told so
+    case 'READY': return typeof m.ready === 'boolean';
+    case 'INPUT': return int(m.seq, 0, 1e7) && num(m.mx, -1.5, 1.5) && num(m.mz, -1.5, 1.5) && int(m.b, 0, 255);
+    case 'ACT': return m.act === 'grab';
+    case 'REQ': return m.req === 'retry' || m.req === 'restart';
+    case 'WELCOME': return num(m.v) && int(m.slot, 0, 3);
+    case 'REJECT': return text(m.reason);
+    case 'LOBBY': return slots(m.slots) && int(m.teamSize, 1, 4) && isDifficulty(m.difficulty) && course(m.course);
+    case 'START': return slots(m.slots) && isDifficulty(m.difficulty) && course(m.course);
+    case 'SNAP': return isSnapshot(m.s);
+    case 'EVT': return text(m.name, 40) && (m.p === undefined || m.p === null || bag(m.p)) && (EVENT_NEEDS[m.name as string]?.(bag(m.p) ? m.p : {}) ?? true);
+    case 'TOAST': return text(m.text);
+    default: return false;
   }
 }
 

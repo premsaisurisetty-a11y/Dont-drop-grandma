@@ -8,6 +8,13 @@ const OPEN_TIMEOUT_MS = 12000;
 const JOIN_TIMEOUT_MS = 20000;
 const PING_PREFIX = '\x00p:';
 const PONG_PREFIX = '\x00q:';
+const PING_EVERY_MS = 2000;
+/** Everyone answers a ping every 2 s, so this much silence means they are gone (a killed page, a dead phone, no signal). */
+const SILENT_MS = 15000;
+/** Snapshots and inputs go stale at once: a lost one is never sent again, so nothing waits behind it. Both ends open it under this id. */
+const FAST_CHANNEL: RTCDataChannelInit = { negotiated: true, id: 50, ordered: false, maxRetransmits: 0 };
+/** more than this still waiting to leave: the line can't keep up, so skip a snapshot instead of falling behind */
+const FAST_BACKLOG_BYTES = 16000;
 
 const textDecoder = new TextDecoder();
 const decodeRaw = (raw: unknown): string | null => {
@@ -21,6 +28,9 @@ interface PeerEntry {
   conn: DataConnection;
   joined: boolean;
   latency: number | null;
+  /** when anything last arrived from them (performance.now) */
+  heard: number;
+  fast: RTCDataChannel | null;
 }
 
 /**
@@ -87,7 +97,8 @@ const peerErrorMessage = (err: { type?: string; message?: string }, code?: strin
  * PeerJS WebRTC transport (uses 0.peerjs.com signaling + verified STUN servers + optional env TURN).
  * Used for non-Poki builds (e.g. Vercel) so multiplayer works even on networks that block poki.io.
  * Star topology matching MatchManager: host registers `ddg-room-<CODE>` and guests dial it with
- * a single reliable raw DataConnection (avoids dual-RTCPeerConnection races and overhead).
+ * a reliable raw DataConnection; a second, unreliable channel shares its RTCPeerConnection for
+ * snapshots and inputs (no second connection to set up, so no races between two).
  */
 export class PeerJsTransport implements NetworkTransport {
   readonly name = 'peerjs';
@@ -98,6 +109,7 @@ export class PeerJsTransport implements NetworkTransport {
   private peers = new Map<string, PeerEntry>();
   private emitter = new Emitter();
   private pingTimer: number | null = null;
+  private lastCheck = 0;
   private isHostPeer = false;
 
   get id(): string {
@@ -209,7 +221,18 @@ export class PeerJsTransport implements NetworkTransport {
   }
 
   sendUnreliable(data: string, to?: string): void {
-    this.send(data, to);
+    for (const entry of to ? [this.peers.get(to)] : this.peers.values()) {
+      if (!entry) continue;
+      const fast = entry.fast;
+      if (fast?.readyState !== 'open') this.safeSend(entry.conn, data);
+      else if (fast.bufferedAmount < FAST_BACKLOG_BYTES) {
+        try {
+          fast.send(data);
+        } catch {
+          // closing: the reliable channel's close listener cleans up
+        }
+      }
+    }
   }
 
   disconnect(): void {
@@ -245,6 +268,7 @@ export class PeerJsTransport implements NetworkTransport {
       );
       const onOpen = (assignedId: string) => {
         this._id = assignedId;
+        window.addEventListener('pagehide', this.bye);
         finish(true, assignedId);
       };
       const onErr = (err: unknown) => finish(false, err);
@@ -273,11 +297,16 @@ export class PeerJsTransport implements NetworkTransport {
   private registerConn(peerId: string, conn: DataConnection, onOpenExtra?: () => void): void {
     const prev = this.peers.get(peerId);
     if (prev && prev.conn !== conn) prev.conn.close();
-    this.peers.set(peerId, { conn, joined: false, latency: null });
+    this.peers.set(peerId, { conn, joined: false, latency: null, heard: performance.now(), fast: null });
 
     conn.on('open', () => {
       const current = this.peers.get(peerId);
       if (!current || current.conn !== conn) return;
+      current.heard = performance.now();
+      current.fast ??= this.openFast(peerId, conn);
+      // PeerJS only watches the older iceConnectionState, which can stay "disconnected" for ever after the browser has given up
+      const pc = conn.peerConnection;
+      pc?.addEventListener('connectionstatechange', () => pc.connectionState === 'failed' && conn.close());
       if (!current.joined) {
         current.joined = true;
         this.emitter.emit({ type: 'peerJoin', peer: peerId });
@@ -288,6 +317,8 @@ export class PeerJsTransport implements NetworkTransport {
     conn.on('data', (raw) => {
       const text = decodeRaw(raw);
       if (text === null) return;
+      const entry = this.peers.get(peerId);
+      if (entry?.conn === conn) entry.heard = performance.now();
       if (text.startsWith(PING_PREFIX)) {
         const ts = text.slice(PING_PREFIX.length);
         this.safeSend(conn, PONG_PREFIX + ts);
@@ -318,6 +349,22 @@ export class PeerJsTransport implements NetworkTransport {
     });
   }
 
+  private openFast(peerId: string, conn: DataConnection): RTCDataChannel | null {
+    try {
+      const fast = conn.peerConnection.createDataChannel('fast', FAST_CHANNEL);
+      fast.onmessage = (e: MessageEvent) => {
+        const entry = this.peers.get(peerId);
+        const text = decodeRaw(e.data);
+        if (text === null || entry?.conn !== conn) return;
+        entry.heard = performance.now();
+        this.emitter.emit({ type: 'message', peer: peerId, reliable: false, data: text });
+      };
+      return fast;
+    } catch {
+      return null; // everything then goes over the reliable channel
+    }
+  }
+
   private safeSend(conn: DataConnection, data: string): void {
     if (!conn.open) return;
     try {
@@ -336,21 +383,30 @@ export class PeerJsTransport implements NetworkTransport {
 
   private startPinging(): void {
     if (this.pingTimer !== null) clearInterval(this.pingTimer);
+    this.lastCheck = performance.now();
     this.pingTimer = window.setInterval(() => {
-      const payload = PING_PREFIX + Math.round(performance.now());
-      for (const entry of this.peers.values()) {
-        this.safeSend(entry.conn, payload);
+      const now = performance.now();
+      const asleep = now - this.lastCheck > 2 * PING_EVERY_MS; // our own page was in the background: nobody else is to blame
+      this.lastCheck = now;
+      for (const entry of [...this.peers.values()]) {
+        if (asleep) entry.heard = now;
+        if (entry.joined && now - entry.heard > SILENT_MS) entry.conn.close();
+        else this.safeSend(entry.conn, PING_PREFIX + Math.round(now));
       }
-    }, 2000);
+    }, PING_EVERY_MS);
   }
 
+  private bye = (): void => this.cleanup();
+
   private cleanup(): void {
+    window.removeEventListener('pagehide', this.bye);
     if (this.pingTimer !== null) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
-    for (const entry of this.peers.values()) entry.conn.close();
-    this.peers.clear();
+    const leaving = [...this.peers.values()];
+    this.peers.clear(); // first: hanging up ourselves must not be reported as the others going away
+    for (const entry of leaving) entry.conn.close();
     if (this.peer && !this.peer.destroyed) this.peer.destroy();
     this.peer = null;
     this._id = '';

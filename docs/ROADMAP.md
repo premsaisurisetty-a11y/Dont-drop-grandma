@@ -6,7 +6,7 @@ Browser 3D co-op physics comedy · TypeScript · Three.js · Rapier · Vite · P
 How to use this file:
 - Work top to bottom. Each milestone has a **Done when** line: don't start the next milestone's big work until it is met.
 - Tick items (`[x]`) in the same commit that lands them.
-- Before ticking anything, run: `npm run verify` (typecheck, unit tests, the three builds and all ten browser tests: smoke, endless, multiplayer, grandma, chair, players, vehicles, environment, firsttime, presentation).
+- Before ticking anything, run: `npm run verify` (typecheck, unit tests, the three builds and all thirteen browser tests: smoke, endless, multiplayer, peerjs, relay, grandma, chair, players, vehicles, environment, firsttime, presentation, robust).
 - Tuning numbers go in `src/config/tuning.ts`; gameplay logic stays headless in `src/sim/Simulation.ts` (see `CLAUDE.md`).
 
 ---
@@ -38,7 +38,7 @@ Goal: a tidy repo where every change is tested automatically.
 - [ ] Commit and push all current work (Prem's changes + Endless) to GitHub
 - [x] Stale build files: builds now empty their folder and write `.vite/manifest.json` (`vite.config.ts`); old copies in `dist/assets` / `dist-poki/assets` listed for deletion; `dist*/` is git-ignored
 - [x] One-command verification: `npm run verify` (typecheck, tests, 3 builds, all browser tests)
-- [ ] GitHub Actions workflow (`.github/workflows/ci.yml`): `typecheck`, `test`, the three builds and all ten browser suites on every push and pull request — tick when the first run on GitHub is green
+- [ ] GitHub Actions workflow (`.github/workflows/ci.yml`): `typecheck`, `test`, the three builds and all thirteen browser suites on every push and pull request, with screenshots, game state and traces kept when something fails. First run (8ec60fd) failed in the browser suites; cause found and fixed (docs/FINAL_QA_REPORT.md) — tick when a run on GitHub is green
 - [x] `players.py` hand checks no longer flaky on slow software rendering (they wait for states, not milliseconds)
 - [x] Fix the flaky two-window `tests/e2e/multiplayer.py` (now waits on game state instead of fixed timings)
 - [x] In-game FPS / ping overlay (toggle with `F3` or `?debug`)
@@ -188,12 +188,14 @@ Goal: replace placeholders with original Blender models without breaking physics
 ## Milestone 6 — Multiplayer for real (≈ 2 weeks)
 
 - [ ] Playtest over the real internet: two PCs on different networks; PC + phone on mobile data
-- [ ] Measure ping, snapshot bandwidth, desyncs; record results in `docs/NETWORK_PROTOCOL.md`
+- [ ] Measure ping, snapshot bandwidth, desyncs over the real internet; record results in `docs/NETWORK_PROTOCOL.md` (done on a simulated network: `npm run report:net`)
 - [ ] Client-side prediction for your own character if input lag > ~120 ms feels bad
 - [ ] Reconnect after a short drop (same slot, same colour)
-- [ ] Deploy the Cloudflare Worker relay (`relay/`) on the free plan as a fallback for players behind strict NAT
+- [x] Cloudflare Worker relay (`relay/`) on the free plan: the public website plays through it
+- [ ] Relay version 2 (notices vanished players, keeps snapshots moving when packets are lost): written and tested on one machine (`docs/RELAY.md`); put it online in the order of `docs/RELAY_DEPLOY.md`
+- [ ] Come back by itself after a network change (Wi-Fi to mobile data) instead of joining again with the code
 - [ ] Verify Netlib on the Poki build (only methods from Poki's docs/types — never invent any)
-- [ ] Rate-limit and validate all incoming messages on the host (bad input can't crash the sim)
+- [x] Validate all incoming messages: bad input can't crash the sim, bend it or reach the save file (rate limiting is still open for the public relay)
 - [ ] Spectate while waiting to drop in
 
 **Done when:** 4 players on 4 different networks finish a chapter and an endless run of 500 m+.
@@ -205,9 +207,9 @@ Goal: replace placeholders with original Blender models without breaking physics
 Targets: 60 fps on a mid-range laptop, 30+ fps on a 3-year-old Android phone, first load < 5 s on 4G.
 
 - [ ] Measure on: low-end laptop (integrated GPU), mid-range Android (Chrome), iPhone (Safari)
-- [ ] Switch to `@dimforge/rapier3d` (non-compat, separate .wasm) to cut ~30% download
+- [x] Ship the physics engine as its own compressed file instead of text in the JavaScript (`scripts/physics-wasm.mjs`)
 - [ ] Code-split: load chapters and GLBs on demand
-- [ ] Remove per-frame allocations in `Renderer.updateCamera` and `Simulation`
+- [ ] Remove the remaining per-frame allocations in `Renderer.updateCamera` and `Simulation`
 - [ ] Instanced meshes for repeated scenery; texture atlas; KTX2 textures
 - [x] Quality presets drive pixel ratio, shadows and particles
 - [ ] …and draw distance
@@ -239,7 +241,7 @@ Read developers.poki.com first; follow their checklist exactly.
 - [ ] Co-op: 2, 3, 4 players; host leaves; client leaves; drop-in; rejoin
 - [ ] Tab hidden / phone locked / audio interruption (call) recovery
 - [ ] Save data survives reload; old saves migrate
-- [ ] No console errors; no memory growth over a 30-minute session
+- [x] No console errors; no memory growth over a 30-minute session (software rendering, `npm run report:stress`; repeat on real devices)
 
 ---
 

@@ -38,6 +38,8 @@ def check(cond, msg):
     if not cond: ok = False
 
 def until(page, js, timeout_s=15, every_ms=120):
+    # it returns the moment the state is there, so patience costs nothing; slow machines draw 2 frames a second
+    timeout_s = max(timeout_s, 45)
     t0 = time.time()
     while time.time() - t0 < timeout_s:
         if page.evaluate(js): return True
@@ -205,17 +207,24 @@ with sync_playwright() as p:
     check(n > 0 and e < 0.03, f'backwards / direction change: hands stay on the grips (≤ {e * 100:.1f} cm)')
     measures['backwards'] = [e, d]
     pg.keyboard.up('KeyS')
-    # emergency: brace pose, hands still on the grips while the chair tilts
+    # emergency: brace pose, hands still on the grips while the chair tilts. The countdown is held open: setting
+    # only the flag leaves it at zero, and then she falls at once and this looks at a chair hitting the floor.
     pg.evaluate("""() => { const s = window.__ddg.sim; if (s.__forced) return; s.__forced = true; window.__force = {};
-      const orig = s.step.bind(s); s.step = (inp) => { const r = orig(inp); if (window.__force.emergency) s.grandma.emergency = true; return r; } }""")
+      const orig = s.step.bind(s); s.step = (inp) => { const r = orig(inp); const g = s.grandma;
+        if (window.__force.emergency && s.phase === 'playing') { g.slip = 1; g.emergency = true; g.emergencyTimer = s.emergencyWindow } return r; } }""")
     pg.evaluate("() => { window.__force = { emergency: true }; window.__ddg.sim.chair.applyTorqueImpulse({x: 40, y: 0, z: 25}, true) }")
     check(until(pg, "() => window.__ddg.renderer.glbPlayers.some(g => g.animator.currentBase === 'Brace')", 5), 'emergency: carriers brace')
     e, d, n = sample_hands(pg, 1.0)
-    tilt = pg.evaluate("() => window.__ddg.sim.tiltDeg")
+    tilt, phase = pg.evaluate("() => [window.__ddg.sim.tiltDeg, window.__ddg.sim.phase]")
     check(n > 0 and e < 0.03, f'brace + tilting chair ({tilt:.0f}°): hands stay on the grips (≤ {e * 100:.1f} cm)')
+    check(phase == 'playing', 'the emergency was a real one: still carrying at the end of it')
     measures['brace'] = [e, d, tilt]
     shot(pg, 'p07_brace')
-    pg.evaluate("() => { window.__force = {} }")
+    # nobody saves her: she falls, the chair drops to the floor, and the hands go down with it
+    pg.evaluate("() => { window.__force = {}; window.__ddg.sim.grandma.emergencyTimer = 0 }")
+    check(until(pg, "() => window.__ddg.sim.phase === 'falling' && Math.abs(window.__ddg.sim.chair.linvel().y) < 0.05 && window.__ddg.sim.chair.translation().y < 0.6", 15), 'nobody saves her: the chair comes down')
+    held = until(pg, "() => window.__ddg.renderer.glbPlayers.every((g, i) => !window.__ddg.sim.players[i].handle || Math.max(...g.animator.handError) < 0.03)", 3)
+    check(held, 'hands are on the grips again once the chair has landed')
     frames(pg, 4)
     # checkpoint reset: everyone back on the handles
     pg.evaluate("() => window.__ddg.sim.restartFromCheckpoint()")

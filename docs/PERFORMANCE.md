@@ -1,4 +1,58 @@
-# Performance (re-measured 2026-12-23, after the environment kits)
+# Performance
+
+## Where it stands (25 December 2026)
+
+**Frame rates on real laptops and phones: NOT TESTED.** Goals: 60 FPS on a mid-range laptop, 30 on a mid-range phone. They stay goals until somebody fills in `docs/DEVICE_TESTING.md`.
+
+Everything below was measured on a cloud computer **without a graphics card** (Chrome drawing with the processor, 1280×720, Medium). Draw calls, triangles, memory and download sizes mean the same everywhere. Frames per second (2–5 here) and milliseconds do not carry over to players' devices. On a computer with a graphics card: `npm run report:perf -- --hardware`.
+
+"Before" is commit `8ec60fd`.
+
+| Scene | Draw calls | Triangles | Memory (JavaScript), MB |
+|---|---|---|---|
+| Menu | 154 → **137** | 84.5k → **76.2k** | 29 → 21 |
+| Living room | 175 → **155** | 72.5k → **69.2k** | 34 → 27 |
+| Kitchen | 368 → **294** | 109.0k → **89.4k** | 34 → 26 |
+| Neighbourhood | 286 → **255** | 116.7k → **110.1k** | 33 → 26 |
+| Market | 198 → **172** | 92.1k → **86.7k** | 33 → 26 |
+| Bingo Hall | 143 → **124** | 65.2k → **61.9k** | 34 → 26 |
+| Endless | 212 → **188** | 89.7k → **85.3k** | 32 → 24 |
+| Busy crossing, Hard | 247 → **221** | 103.2k → **98.5k** | 33 → 25 |
+| Four carriers | 226 → **200** | 105.4k → **100.3k** | 37 → 27 |
+| Emergency | 231 → **206** | 104.9k → **99.8k** | 31 → 27 |
+| Without the face window | 217 → **194** | 105.2k → **100.0k** | 32 → 23 |
+| With the face window | 230 → **203** | 105.1k → **99.8k** | 31 → 23 |
+| Two players, host | 177 → **162** | 61.9k → **61.1k** | 29 → 23 |
+| Two players, guest | 177 → **160** | 61.9k → **61.0k** | 28 → 20 |
+
+| First visit | Downloaded | Menu usable | Playing |
+|---|---|---|---|
+| No limit | 3,000 → **2,573 kB** | 1.3 → **1.1 s** | 10.1 → 9.4 s |
+| Fast 4G (9 Mbit/s, 60 ms) | 3,000 → **2,573 kB** | 3.7 → **2.7 s** | 12.4 → 10.0 s |
+| Slow 4G (1.6 Mbit/s, 150 ms) | 3,000 → **2,573 kB** | 16.1 → **13.5 s** | 25.4 → 22.3 s |
+
+| Build | Size on disk | JavaScript | JavaScript, compressed |
+|---|---|---|---|
+| dist | 6.50 → 6.66 MB | 5.40 → 1.30 MB | 1941 → 338 kB |
+| dist-poki | 6.40 → 6.56 MB | 5.30 → 1.20 MB | 1914 → 311 kB |
+| dist-single | 6.85 → 6.86 MB | 6.85 → 6.86 MB | 2527 → 2530 kB |
+
+The JavaScript needed to prepare a picture did not change (9.7 → 9.6 ms on average on this slow machine, with much noise): the gain is in what the graphics card has to do and in the download. The build folders grew by 0.16 MB because they also hold an uncompressed copy of the physics engine, which only old browsers fetch.
+
+Endless and multiplayer scenes vary a little between runs, because routes differ.
+
+- **What cost the most:** drawing calls, above all the kitchen, where every small object was also drawn a second time for its shadow. The physics takes 0.3–0.5 ms a step and is not a bottleneck.
+- **What changed:** small parts cast no shadow; vehicles behind the fog, far cookies and far story boxes are not drawn; the little window with Grandma's face skips what it can't show; menus draw 30 pictures a second; the physics engine is its own compressed file instead of text inside the JavaScript.
+- **What did not:** anything you can bump into, every hazard and warning, the collision shapes and the 60 steps a second of the simulation.
+- **Grandma's face window** costs 8–13 draw calls.
+- **Auto graphics** has five steps. It needs two slow readings to go down and ten good seconds to go up, remembers a step that was too much, and starts from the last good one next time. A level you choose yourself is never changed.
+- **Half an hour of play** (`npm run report:stress`, 31.5 min, 1,933 chunks): memory levels off at 18 MB, textures 69, shapes about 232, frame time 51 → 54 ms. Nothing grows.
+
+# Earlier measurements
+
+Kept for comparison; some of it has been overtaken by the above.
+
+## 23 December 2026, after the environment kits
 
 | Metric | Value | Notes |
 |---|---|---|
@@ -75,7 +129,7 @@ several Endless chunks (seed 4242) and reads `renderer.info` after a few frames 
 
 ## Already in place
 - Fixed-step physics with interpolation (render rate independent of physics)
-- Adaptive pixel ratio (drops to 0.75× below 45 fps, recovers above 58)
+- Auto graphics in five steps (`src/rendering/AutoQuality.ts`)
 - One 1024² shadow map that follows the chair; no post-processing
 - Environment: InstancedMesh per prop part, 4 shared materials for all kits, story sections + Endless
   chunks hidden beyond the fog, light repeated props in one shared batch, only big props cast shadows
@@ -85,6 +139,5 @@ several Endless chunks (seed 4242) and reads `renderer.info` after a few frames 
 ## To do
 - Measure on a low-end laptop and a mid-range phone (Chrome DevTools Performance plus the in-game fps counter)
 - LOD / impostors for trees and houses far away if real devices need it
-- Switch to `@dimforge/rapier3d` (non-compat, separate .wasm file) to cut about 30% of download and allow streaming compilation
 - Reuse temporary vectors in `Renderer.updateCamera` and in `Simulation` to stop per-frame allocations
 - KTX2 textures if texture memory ever matters (today: one 256×64 atlas + one 1024×768 sign texture for the environment)

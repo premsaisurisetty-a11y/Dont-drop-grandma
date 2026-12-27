@@ -106,8 +106,14 @@ const PORTRAIT_LAYER = 1;
 const LOOK_PAST = 0.9;
 /** Vehicles beyond the edge of the ground are not drawn (their lanes wrap round out there). */
 const TRAFFIC_VISIBLE = 23.5;
+/** Cookies further along the route than this (m) are a handful of pixels: not drawn yet. */
+const COOKIE_VISIBLE = 45;
+/** Parts of Grandma that her face window can never show. */
+const NOT_IN_PORTRAIT = new Set(['body_lower_1', 'body_lower_2', 'handbag', 'slipper_held']);
 const _look = new THREE.Vector3();
 const _spot = new THREE.Vector3();
+const _chairP = new THREE.Vector3();
+const _chairQ = new THREE.Quaternion();
 /** Camera shake at full strength: metres and radians. Small on purpose: it's a nudge, not an earthquake. */
 const SHAKE = { move: 0.09, roll: 0.022 };
 /** Where the menu's cast stands along the route (clear of furniture and planters on both routes). */
@@ -129,6 +135,8 @@ export class Renderer {
   /** one paint material per (vehicle model, colour), shared by every vehicle of that colour */
   private paintCache = new PaintCache();
   private cookies = new Map<Cookie, AssetInstance>();
+  private liveMovers = new Set<MoverRuntime>();
+  private liveCookies = new Set<Cookie>();
   /** Everything that belongs to the current course (rebuilt when the course changes). */
   private levelRoot = new THREE.Group();
   private builtVersion = -1;
@@ -166,7 +174,6 @@ export class Renderer {
   /** The Blender chair (chair.glb), parented inside `this.chair` once loaded; grips by handle id. */
   private glbChair: { inst: AssetInstance; grips: Map<string, THREE.MeshStandardMaterial> } | null = null;
   readonly grandmaHeadWorld = new THREE.Vector3();
-  private pixelRatioCap: number;
   private t = 0;
   /** grip rings, lean arrows, handle beacon */
   readonly cues = new DangerCues(false);
@@ -180,7 +187,8 @@ export class Renderer {
   private still = false;
   private shakeAmount = 0.5;
   private trauma = 0;
-  private adapt = true;
+  /** decorative props further away than their size times this are left out (QualityPlan.detail) */
+  private detail = 80;
   /** metres each carrier has run since the last puff of dust, and seconds since the last sweat drop */
   private strideLeft: number[] = [];
   private sweatIn: number[] = [];
@@ -194,10 +202,9 @@ export class Renderer {
     this.kit = new SceneryKit(assets);
     this.stage = new MenuStage(assets);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.pixelRatioCap = Math.min(window.devicePixelRatio, 1.75);
-    this.renderer.setPixelRatio(this.pixelRatioCap);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75)); // until applySettings()
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap; // three.js now draws PCFSoftShadowMap as this one, with a warning
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.scene.background = new THREE.Color(0xfde3c8);
@@ -298,13 +305,12 @@ export class Renderer {
   }
 
   /** The Settings screen's picture and motion choices. Takes effect at once. */
-  applySettings(o: { quality: Quality; still: boolean; shake: number }): void {
+  applySettings(o: { quality: Quality; still: boolean; shake: number; autoStep?: number }): void {
     this.still = this.cues.still = this.effects.still = o.still;
     this.shakeAmount = o.shake;
-    const q = qualityPlan(o.quality, window.devicePixelRatio);
-    this.adapt = q.adapt;
-    this.pixelRatioCap = q.ratio;
-    this.renderer.setPixelRatio(q.ratio);
+    const q = qualityPlan(o.quality, window.devicePixelRatio, o.autoStep);
+    this.detail = q.detail;
+    if (this.renderer.getPixelRatio() !== q.ratio) this.renderer.setPixelRatio(q.ratio);
     this.effects.setLow(q.fewEffects);
     this.sun.castShadow = q.shadows;
     if (this.sun.shadow.mapSize.x !== q.shadowMap) {
@@ -723,7 +729,13 @@ export class Renderer {
     this.kitScenery = this.kit.ready;
     if (sim.course === 'story') {
       const plan = this.kitScenery ? storyScenery(sim.level) : null;
-      for (const b of sim.level.boxes) if (b.kind !== 'boundary' && !plan?.replaces.has(b.name)) this.levelRoot.add(this.buildBox(b));
+      for (const b of sim.level.boxes) {
+        if (b.kind === 'boundary' || plan?.replaces.has(b.name)) continue;
+        const box = this.buildBox(b);
+        box.userData.zRange = [b.pos[2] - b.half[2] - 1, b.pos[2] + b.half[2] + 1];
+        this.levelRoot.add(box);
+        this.cullables.push(box);
+      }
       this.buildLivingRoomRunner();
       this.buildDecor();
       this.buildNeighborhood();
@@ -766,6 +778,7 @@ export class Renderer {
         this.chunkGroups.delete(idx);
         this.cullables = this.cullables.filter((o) => o !== group);
         for (const [cp] of this.cpFlags) if (cp.z <= group.userData.z0 && cp.z > group.userData.z1) this.cpFlags.delete(cp);
+        for (const [road] of this.crossingLights) if (road.z <= group.userData.z0 && road.z > group.userData.z1) this.crossingLights.delete(road);
       }
   }
 
@@ -893,8 +906,8 @@ export class Renderer {
     }
     this.chair.position.copy(_p);
     this.chair.quaternion.copy(_q);
-    const chairP = _p.clone();
-    const chairQ = _q.clone();
+    const chairP = _chairP.copy(_p);
+    const chairQ = _chairQ.copy(_q);
 
     this.ensureGlbChair();
     if (onStage) this.stage.pose(dt, this.chair);
@@ -928,7 +941,9 @@ export class Renderer {
     this.syncCourse();
 
     // moving hazards (created/removed as endless chunks stream in and out)
-    const liveMovers = new Set<MoverRuntime>();
+    const liveMovers = this.liveMovers;
+    liveMovers.clear();
+    const fogEnd = (this.scene.fog as THREE.Fog).far + 4; // past this everything is exactly the colour of the fog
     sim.movers.forEach((m) => {
       liveMovers.add(m);
       let r = this.movers.get(m);
@@ -946,7 +961,7 @@ export class Renderer {
           this.fitVehicleModel(r, m.def);
         }
         r.anim?.update(this.frameDt, Math.hypot(m.v.x, m.v.z));
-        r.obj.visible = Math.abs(_p.x) < TRAFFIC_VISIBLE;
+        r.obj.visible = Math.abs(_p.x) < TRAFFIC_VISIBLE && Math.abs(_p.z - this.camera.position.z) < fogEnd;
       }
       if (m.def.model === 'truck') r.obj.rotation.y = m.v.x > 0 ? 0 : Math.PI;
       if (m.def.model === 'ball') r.obj.rotation.z = -_p.x / 0.45; // roll
@@ -969,7 +984,8 @@ export class Renderer {
         this.movers.delete(m);
       }
     // cookies spin and bob until collected
-    const liveCookies = new Set<Cookie>();
+    const liveCookies = this.liveCookies;
+    liveCookies.clear();
     sim.cookies.forEach((c, i) => {
       liveCookies.add(c);
       let m = this.cookies.get(c);
@@ -981,7 +997,7 @@ export class Renderer {
         this.cookies.set(c, m);
       }
       if (c.taken && m.object.visible && !onStage) this.effects.cookie(c.x, 0.65, c.z);
-      m.object.visible = !c.taken && !onStage;
+      m.object.visible = !c.taken && !onStage && Math.abs(c.z - this.camera.position.z) < COOKIE_VISIBLE;
       if (!m.mixer) {
         // procedural fallback: spin and bob in code (the GLB has an "Idle" clip for this)
         m.object.rotation.y = this.t * 2 + i;
@@ -1067,6 +1083,16 @@ export class Renderer {
     for (const o of this.cullables) {
       const [z0, z1] = o.userData.zRange as [number, number];
       o.visible = z1 > cz - reach && z0 < cz + reach;
+      if (o.visible) this.thinOut(o, Math.max(0, z0 - cz, cz - z1));
+    }
+  }
+
+  /** Leave out props that would only be a few pixels at this distance (decoration only: see QualityPlan.detail). */
+  private thinOut(group: THREE.Object3D, away: number): void {
+    for (const c of group.children) {
+      const size = c.userData.size as number | undefined;
+      if (size !== undefined) c.visible = away < size * this.detail;
+      else if (c.userData.sceneryBatch) this.thinOut(c, away);
     }
   }
 
@@ -1253,7 +1279,7 @@ export class Renderer {
     o.traverse((c) => {
       // skinned meshes move with their bones; their bind-pose bounds would cull wrongly mid-animation
       if ((c as THREE.SkinnedMesh).isSkinnedMesh) c.frustumCulled = false;
-      c.layers.enable(PORTRAIT_LAYER);
+      if (!NOT_IN_PORTRAIT.has(c.name)) c.layers.enable(PORTRAIT_LAYER);
     });
     this.scene.add(o);
     this.grandma.root.visible = false;
@@ -1545,14 +1571,6 @@ export class Renderer {
   private frame = framing(16 / 9);
   private blockers: Blocker[] = [];
   private blockerKey = '';
-
-  /** Adaptive resolution: drop pixel ratio when frames are slow. */
-  adaptQuality(fps: number): void {
-    if (!this.adapt) return;
-    const cur = this.renderer.getPixelRatio();
-    if (fps < 45 && cur > 0.75) this.renderer.setPixelRatio(Math.max(0.75, cur - 0.25));
-    else if (fps > 58 && cur < this.pixelRatioCap) this.renderer.setPixelRatio(Math.min(this.pixelRatioCap, cur + 0.25));
-  }
 
   worldToScreen(v: THREE.Vector3): { x: number; y: number; visible: boolean } {
     const p = v.clone().project(this.camera);

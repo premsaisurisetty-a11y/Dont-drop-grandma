@@ -1,12 +1,13 @@
 import { defineConfig } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
+import { physicsWasm } from './scripts/physics-wasm.mjs';
 
 // `npm run build` → normal multi-file build in dist/.
 // `npm run build:poki` → Poki SDK-enabled build in dist-poki/.
 // `npm run build:single` → one self-contained HTML file in dist-single/ (easy sharing/testing).
 export default defineConfig(({ mode }) => ({
   base: './',
-  plugins: mode === 'single' ? [viteSingleFile()] : [],
+  plugins: mode === 'single' ? [viteSingleFile()] : [physicsWasm()],
   // Blender exports (src/assets/models/**/*.glb) are static assets: hashed URLs in dist/dist-poki,
   // inlined in the single-file build.
   assetsInclude: ['**/*.glb'],

@@ -71,7 +71,7 @@ export class TouchInput {
       't-grab',
       () => {
         if (!this.carrying) this.grabQueued = true;
-        else this.letGoTimer = window.setTimeout(() => (this.grabQueued = true), LET_GO_HOLD);
+        else this.letGoTimer = window.setTimeout(() => this.holdDone(), LET_GO_HOLD);
       },
       () => this.cancelLetGo(),
     );
@@ -150,6 +150,17 @@ export class TouchInput {
   private setSprint(on: boolean): void {
     this.sprint = on;
     this.runBtn?.classList.toggle('on', on);
+  }
+
+  /**
+   * GRAB has been down long enough to let go. On a phone too slow to keep up, the finger may be long gone and its
+   * "up" still waiting in line: let the browser hand that over first (it always does before the next frame).
+   */
+  private holdDone(): void {
+    const hold = this.letGoTimer;
+    requestAnimationFrame(() => {
+      if (hold !== null && this.letGoTimer === hold) this.grabQueued = true;
+    });
   }
 
   private cancelLetGo(): void {

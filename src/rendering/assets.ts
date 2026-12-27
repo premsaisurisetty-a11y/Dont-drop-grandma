@@ -132,6 +132,17 @@ for (const [id, make, size, fallbackSize] of VEHICLE_SPECS)
 /** Environment kits (art/blender/environment): one GLB per kit, one node per prop. See Scenery.ts. */
 ASSET_SPECS.push(...kitSpecs(modelUrl));
 
+/** Small parts sitting on or inside a bigger one: their shadow can't be told apart, but costs a draw call each. */
+const NO_SHADOW: Record<string, string[]> = {
+  grandma: ['eyes', 'lids_L', 'lids_R', 'glasses', 'face', 'body_upper_2'],
+  chair: ['grip_FL', 'grip_FR', 'grip_RL', 'grip_RR', 'DDG_ChairBrass'],
+  cookie: ['DDG_Chocolate'],
+  car: ['DDG_VehicleLights'],
+  lorry: ['DDG_VehicleLights', 'DDG_LorryBrand'],
+  bike: ['DDG_VehicleLights', 'DDG_VehicleGloss'],
+};
+for (const spec of ASSET_SPECS) spec.noShadow = spec.id.startsWith('carrier_') ? ['DDG_CarrierGloss'] : NO_SHADOW[spec.id];
+
 export function createAssetManager(): AssetManager {
   return new AssetManager(ASSET_SPECS);
 }

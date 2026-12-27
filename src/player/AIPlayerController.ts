@@ -131,6 +131,7 @@ export class AIPlayerController {
     const seen = this.perceived(dt);
     let vx = seen?.x ?? 0;
     let vz = seen?.z ?? 0;
+    const [goX, goZ] = [vx, vz]; // where the leader is taking us
 
     // the leader is pushing but going nowhere (furniture, a closed door): don't wrench the chair round them
     const lv = leader.body.linvel();
@@ -168,10 +169,12 @@ export class AIPlayerController {
     const target = sim.realTime;
     if (leader.velHistory.some((v) => v.jumped && v.t >= target - A.mimicJumpLag - dt * 1.5 && v.t <= target - A.mimicJumpLag + dt * 0.5)) inp.jump = true;
 
-    // look ahead for low obstacles and hop them
+    // look ahead for low obstacles and hop them, but only on the way over: a bot rocked about by a tilting chair is
+    // not on its way, and hopping on the spot in front of a hurdle is what tips Grandma out
     const v = me.body.linvel();
     const speed = Math.hypot(v.x, v.z);
-    if (speed > 0.6 && me.onGround) {
+    const goingOver = want > 0.6 && v.x * goX + v.z * goZ > 0 && !sim.grandma.emergency;
+    if (goingOver && speed > 0.6 && me.onGround) {
       const pos = me.body.translation();
       const dir = { x: v.x / speed, y: 0, z: v.z / speed };
       const probe = A.jumpProbe + T.player.radius;

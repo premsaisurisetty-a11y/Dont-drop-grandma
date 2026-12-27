@@ -13,7 +13,11 @@ npm test               # unit, physics, multiplayer, endless and route tests (Vi
 npm run build          # type-check + production build → dist/
 npm run build:poki     # Poki SDK-enabled build → dist-poki/
 npm run build:single   # one self-contained HTML file → dist-single/index.html
-python3 tests/e2e/smoke.py --shots shots/        # browser test (needs `pip install -r tests/e2e/requirements.txt` + Chrome; run after npm run build)
+npm run test:e2e       # all browser tests; or one of them: python3 tests/e2e/run.py players
+npm run report:perf    # what every scene costs to draw; add -- --hardware to use your own graphics card
+npm run report:stress  # half an hour of everything, looking for leaks
+npm run report:net     # multiplayer on simulated bad connections
+python3 tests/e2e/smoke.py --shots shots/        # one browser test on its own (needs `pip install -r tests/e2e/requirements.txt` + Chrome; run after npm run build)
 python3 tests/e2e/multiplayer.py --shots shots/  # two-window online test over the local test network
 python3 tests/e2e/endless.py --shots shots/      # endless mode: streaming, run over, new run, switching routes
 ```

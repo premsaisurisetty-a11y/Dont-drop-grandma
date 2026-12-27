@@ -44,12 +44,19 @@ export class MatchManager {
   bytesOut = 0;
   snapsSent = 0;
   snapsReceived = 0;
-  private peerInputs = new Map<number, { seq: number; input: PlayerInput }>();
+  /** the host turned us away (room full, other version): there is no lobby to wait in */
+  rejected = false;
+  /** messages that made no sense and were ignored (debug / tests) */
+  badMessages = 0;
+  private peerInputs = new Map<number, { seq: number; input: PlayerInput; at: number }>();
+  private hostTicks = 0;
+  private sinceSnap = 0;
   private grabs = new Set<number>();
   private snaps: Snapshot[] = [];
   private renderTime = -1;
   private tickCounter = 0;
   private inputSeq = 0;
+  private lastInput = { keys: '', times: 0, tick: 0 };
   private offTransport: (() => void) | null = null;
   private offEvents: (() => void)[] = [];
 
@@ -70,6 +77,10 @@ export class MatchManager {
   }
   isHost(): boolean {
     return this.role === 'host';
+  }
+  /** Guest: the host has gone quiet (its picture is standing still). */
+  get stalled(): boolean {
+    return this.role === 'client' && this.started && this.sinceSnap > NET.stallAfter;
   }
 
   // ───────────── entering a room ─────────────
@@ -126,9 +137,13 @@ export class MatchManager {
   async leave(): Promise<void> {
     this.offEvents.forEach((f) => f());
     this.offEvents = [];
-    await this.transport.leaveRoom();
-    this.offTransport?.();
-    this.offTransport = null;
+    try {
+      await this.transport.leaveRoom();
+    } finally {
+      this.offTransport?.();
+      this.offTransport = null;
+      this.transport.disconnect(); // every match makes its own connection: close it, or they pile up
+    }
     this.role = 'none';
     this.started = false;
     this.slots = [];
@@ -160,6 +175,7 @@ export class MatchManager {
   }
 
   private broadcastLobby(): void {
+    this.transport.setOpen?.(this.started ? this.slots.some((s) => s.kind === 'ai') : this.slots.length < NET.maxPlayers);
     this.send({ t: 'LOBBY', slots: this.slots, teamSize: this.teamSize, started: this.started, difficulty: this.sim.difficulty, course: this.sim.course });
     this.cb.onLobby();
   }
@@ -221,12 +237,15 @@ export class MatchManager {
     this.slots.forEach((s, i) => {
       if (i === this.mySlot) out[i] = local;
       else if (s.kind === 'human') {
-        const inp = { ...(this.peerInputs.get(i)?.input ?? emptyInput()) };
+        // a stalled connection or a hidden tab must not leave someone walking into traffic for ever
+        const last = this.peerInputs.get(i);
+        const inp = { ...(last && this.hostTicks - last.at <= NET.inputTimeoutTicks ? last.input : emptyInput()) };
         inp.grip = this.grabs.has(i);
         out[i] = inp;
       } else out[i] = emptyInput();
     });
     this.grabs.clear();
+    this.hostTicks++;
     return out;
   }
 
@@ -264,12 +283,19 @@ export class MatchManager {
   sendInput(inp: PlayerInput): void {
     if (this.role !== 'client' || !this.started || !this.hostId) return;
     if (inp.grip) this.send({ t: 'ACT', act: 'grab' }, this.hostId);
-    if (++this.tickCounter % NET.inputEveryTicks === 0)
-      this.send({ t: 'INPUT', seq: ++this.inputSeq, mx: Math.round(inp.moveX * 100) / 100, mz: Math.round(inp.moveZ * 100) / 100, b: packButtons(inp) }, this.hostId, false);
+    if (++this.tickCounter % NET.inputEveryTicks) return;
+    const [mx, mz, b] = [Math.round(inp.moveX * 100) / 100, Math.round(inp.moveZ * 100) / 100, packButtons(inp)];
+    // the host goes on with the last keys it heard, so the same ones needn't be said 30 times a second
+    const keys = `${mx},${mz},${b}`;
+    const last = this.lastInput;
+    if (keys === last.keys && last.times >= NET.inputRepeats && this.tickCounter - last.tick < NET.inputAgainTicks) return;
+    this.lastInput = { keys, times: keys === last.keys ? last.times + 1 : 1, tick: this.tickCounter };
+    this.send({ t: 'INPUT', seq: ++this.inputSeq, mx, mz, b }, this.hostId, false);
   }
 
   /** Client: advance the interpolation clock and mirror the host. Returns render alpha. */
   updateClient(dt: number): number {
+    this.sinceSnap += dt;
     const n = this.snaps.length;
     if (this.role !== 'client' || n === 0) return 1;
     const latest = this.snaps[n - 1]!;
@@ -301,6 +327,7 @@ export class MatchManager {
       case 'message': {
         const m = decode(e.data);
         if (m) this.onMessage(e.peer, m);
+        else if (++this.badMessages === 1) console.warn('[net] ignored a message this version does not understand');
         break;
       }
       case 'peerLeave':
@@ -408,7 +435,7 @@ export class MatchManager {
         if (slot < 0) return;
         const prev = this.peerInputs.get(slot);
         if (prev && m.seq <= prev.seq) return; // stale (unreliable channel can reorder)
-        this.peerInputs.set(slot, { seq: m.seq, input: { ...emptyInput(), sequence: m.seq, moveX: m.mx, moveZ: m.mz, ...unpackButtons(m.b) } });
+        this.peerInputs.set(slot, { seq: m.seq, at: this.hostTicks, input: { ...emptyInput(), sequence: m.seq, moveX: m.mx, moveZ: m.mz, ...unpackButtons(m.b) } });
         break;
       }
       case 'ACT':
@@ -424,12 +451,13 @@ export class MatchManager {
     if (peer !== this.hostId && m.t !== 'LOBBY') return;
     switch (m.t) {
       case 'WELCOME':
-        if (m.v !== PROTOCOL_VERSION) return this.cb.onError('Different game version — refresh the page');
+        if (m.v !== PROTOCOL_VERSION) return (this.rejected = true), this.cb.onError('Different game version — refresh the page');
         this.mySlot = m.slot;
         this.sim.localIndex = m.slot;
         this.cb.onLobby();
         break;
       case 'REJECT':
+        this.rejected = true;
         this.cb.onError(m.reason);
         break;
       case 'LOBBY':
@@ -449,7 +477,9 @@ export class MatchManager {
         this.started = true;
         this.snaps = [];
         this.snapsReceived = 0;
+        this.sinceSnap = 0;
         this.tickCounter = 0;
+        this.lastInput = { keys: '', times: 0, tick: 0 };
         this.renderTime = -1;
         this.sim.remote = true;
         this.sim.localIndex = this.mySlot;
@@ -461,6 +491,7 @@ export class MatchManager {
         if (this.snaps.length && m.s.rt <= this.snaps[this.snaps.length - 1]!.rt) return;
         this.snaps.push(m.s);
         this.snapsReceived++;
+        this.sinceSnap = 0;
         while (this.snaps.length > 30) this.snaps.shift();
         break;
       case 'EVT':
@@ -469,7 +500,7 @@ export class MatchManager {
           this.sim.grandma.line = d.text;
         }
         if (m.name === 'fall') this.sim.lastDrop = m.p as GameEvents['fall'];
-        (this.sim.events.emit as (k: string, p: unknown) => void)(m.name, m.p);
+        if ((FORWARDED as string[]).includes(m.name)) (this.sim.events.emit as (k: string, p: unknown) => void)(m.name, m.p ?? undefined);
         break;
       case 'TOAST':
         this.cb.onToast(m.text);

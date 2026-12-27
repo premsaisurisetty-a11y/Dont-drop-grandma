@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AUTO_STEPS } from '../../src/rendering/AutoQuality';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanSettings, defaultSettings, qualityPlan } from '../../src/config/settings';
 import { TUNING as T } from '../../src/config/tuning';
@@ -32,11 +33,11 @@ describe('settings', () => {
 
   it('are saved and come back', () => {
     const a = new ProgressManager();
-    Object.assign(a.data.settings, { sensitivity: 1.6, shake: 0, reducedMotion: 'on', subtitles: false, quality: 'low' });
+    Object.assign(a.data.settings, { sensitivity: 1.6, shake: 0, reducedMotion: 'on', subtitles: false, quality: 'low', autoStep: 3 });
     a.data.volumes.music = 0.1;
     a.save();
     const b = new ProgressManager();
-    expect(b.data.settings).toEqual({ sensitivity: 1.6, shake: 0, reducedMotion: 'on', subtitles: false, quality: 'low' });
+    expect(b.data.settings).toEqual({ sensitivity: 1.6, shake: 0, reducedMotion: 'on', subtitles: false, quality: 'low', autoStep: 3 });
     expect(b.data.volumes.music).toBe(0.1);
   });
 
@@ -68,8 +69,21 @@ describe('settings', () => {
       const seen = (['low', 'medium', 'high'] as const).map((q) => JSON.stringify(qualityPlan(q, dpr)));
       expect(new Set(seen).size).toBe(3);
     }
-    expect(qualityPlan('low', 3)).toMatchObject({ ratio: 0.75, shadows: false, fewEffects: true, adapt: false });
-    expect(qualityPlan('auto', 3)).toMatchObject({ ratio: 1.75, adapt: true });
+    expect(qualityPlan('low', 3)).toMatchObject({ ratio: 0.75, shadows: false, fewEffects: true });
+    expect(qualityPlan('auto', 3)).toMatchObject({ ratio: 1.75 });
+    // only Auto listens to the automatic step
+    for (const q of ['low', 'medium', 'high'] as const) for (let step = 0; step < AUTO_STEPS; step++) expect(qualityPlan(q, 3, step)).toEqual(qualityPlan(q, 3));
+  });
+
+  it('Auto runs from the best picture down to exactly Low, never up again on the way', () => {
+    const steps = Array.from({ length: AUTO_STEPS }, (_, i) => qualityPlan('auto', 3, i));
+    expect(steps.at(-1)).toEqual(qualityPlan('low', 3));
+    steps.slice(1).forEach((s, i) => {
+      expect(s.ratio).toBeLessThan(steps[i]!.ratio);
+      expect(s.detail).toBeLessThanOrEqual(steps[i]!.detail);
+      expect(s.shadowMap).toBeLessThanOrEqual(steps[i]!.shadowMap);
+    });
+    expect(qualityPlan('auto', 3, 99)).toEqual(qualityPlan('low', 3)); // a damaged save
   });
 });
 
@@ -192,6 +206,8 @@ describe('lobby', () => {
     for (const t of raw) expect(explainNet(t).text).not.toMatch(/NAT|WebRTC|signal|\$\{/);
     expect(explainNet('Host disconnected — leave the room to start a new game').over).toBe(true);
     expect(explainNet('Room ABCD not found').over).toBe(false);
+    // the host's words and the relay's own
+    for (const t of ['This room is full', 'Room K2BLL is full']) expect(explainNet(t)).toEqual({ text: 'That room is already full.', over: false });
   });
 
   it('words host migration and bot takeovers', () => {

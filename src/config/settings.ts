@@ -11,11 +11,13 @@ export interface Settings {
   reducedMotion: MotionSetting;
   /** Grandma's speech bubbles */
   subtitles: boolean;
-  /** 'auto' lowers the resolution by itself when frames are slow */
+  /** 'auto' picks a level by itself from how fast frames arrive */
   quality: Quality;
+  /** where 'auto' settled last time on this device, so the next visit starts there (0 = best) */
+  autoStep: number;
 }
 
-export const defaultSettings = (): Settings => ({ sensitivity: 1, shake: 0.5, reducedMotion: 'auto', subtitles: true, quality: 'auto' });
+export const defaultSettings = (): Settings => ({ sensitivity: 1, shake: 0.5, reducedMotion: 'auto', subtitles: true, quality: 'auto', autoStep: 0 });
 
 const num = (v: unknown, lo: number, hi: number, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
 const oneOf = <T extends string>(v: unknown, list: readonly T[], fallback: T): T => (list.includes(v as T) ? (v as T) : fallback);
@@ -30,20 +32,43 @@ export function cleanSettings(raw: unknown): Settings {
     reducedMotion: oneOf(r.reducedMotion, ['auto', 'on', 'off'], d.reducedMotion),
     subtitles: typeof r.subtitles === 'boolean' ? r.subtitles : d.subtitles,
     quality: oneOf(r.quality, ['auto', 'low', 'medium', 'high'], d.quality),
+    autoStep: Math.round(num(r.autoStep, 0, 4, d.autoStep)),
   };
 }
 
-/** What each graphics level means. `auto` starts at the top and lets the frame rate decide the resolution. */
-export function qualityPlan(q: Quality, deviceRatio: number): { ratio: number; adapt: boolean; shadows: boolean; shadowMap: number; fewEffects: boolean } {
+/** What a graphics level looks like. Pictures only: nothing here may reach the simulation. */
+export interface QualityPlan {
+  /** drawing resolution per CSS pixel */
+  ratio: number;
+  shadows: boolean;
+  shadowMap: number;
+  fewEffects: boolean;
+  /**
+   * A decorative prop is left out once it is further away than its own size times this, about
+   * 800 / detail pixels on a 1080-line screen. Never applied to anything you can bump into.
+   */
+  detail: number;
+}
+
+/** What each graphics level means. `auto` moves between the steps below by itself (src/rendering/AutoQuality.ts). */
+export function qualityPlan(q: Quality, deviceRatio: number, autoStep = 0): QualityPlan {
   const top = Math.min(deviceRatio, 1.75);
+  const low: QualityPlan = { ratio: Math.min(0.75, top), shadows: false, shadowMap: 512, fewEffects: true, detail: 40 };
+  const medium: QualityPlan = { ratio: Math.min(1, top), shadows: true, shadowMap: 1024, fewEffects: false, detail: 80 };
   switch (q) {
     case 'low':
-      return { ratio: Math.min(0.75, top), adapt: false, shadows: false, shadowMap: 512, fewEffects: true };
+      return low;
     case 'medium':
-      return { ratio: Math.min(1, top), adapt: false, shadows: true, shadowMap: 1024, fewEffects: false };
+      return medium;
     case 'high':
-      return { ratio: top, adapt: false, shadows: true, shadowMap: 2048, fewEffects: false };
+      return { ratio: top, shadows: true, shadowMap: 2048, fewEffects: false, detail: 160 };
     default:
-      return { ratio: top, adapt: true, shadows: true, shadowMap: 1024, fewEffects: false };
+      return [
+        { ...medium, ratio: top, detail: 110 },
+        { ...medium, ratio: Math.min(1.25, top) },
+        medium,
+        { ...medium, ratio: Math.min(0.8, top), shadowMap: 512, fewEffects: true, detail: 55 },
+        low,
+      ][autoStep] ?? low;
   }
 }

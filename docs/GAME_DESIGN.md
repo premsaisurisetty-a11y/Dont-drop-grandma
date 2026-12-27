@@ -147,6 +147,21 @@ Normal keeps its near-disasters (clumsy player: 67 → 75 emergencies, 55 → 51
 - Surprises never start while the chair is on a road.
 - The ramp itself (more and faster obstacles over 25 chunks) is unchanged.
 
+### Bots at a hurdle: no more hopping on the spot (Dec 2026)
+
+Found while checking that Story can be finished on every difficulty: on **Hard with three bots** the self-playing team dropped Grandma at the hallway baskets every time, for ever. A bot's rule was "moving faster than 0.6 m/s with something low ahead: jump". The rocking of a tilted chair alone moves a bot that fast, so while you stood still and steadied her, a bot in front of the baskets kept hopping and tipped the chair to about 30° each time. No reaction could save her.
+
+**Rule now** (`src/player/AIPlayerController.ts`): a bot hops only while the leader is taking the team that way, and never during an emergency. No tuning number changed.
+
+| Hard, three bots, 20 tries over the baskets | Before | After |
+|---|---|---|
+| holds STEADY as soon as she tilts, stops when she slides | 0 / 20 | **20 / 20** |
+| keeps walking all the time (autopilot) | 0 / 20 | **20 / 20** |
+| only reacts, 0.35 s after she starts to slide | 20 / 20 | 20 / 20 |
+| only reacts, 0.8 s after | 0 / 20 | 20 / 20 |
+
+Normal and one-bot teams were 20 / 20 before and after. The general difficulty did not get easier (`npm run report:feel`, simulated novice, drops per 100 m): Easy 0.11 → 0.11, Normal 0.16 → 0.18, Hard 0.21 → 0.22. Simulated players, not people. Kept by `tests/integration/fairness.test.ts`.
+
 ### Endless routes: can everything be got through? (Dec 2026)
 
 A browser test that only holds W could not reach 100 m on 3 of routes 1 to 40 (seeds 2, 31, 37). All three put a weave (stall, then planter) across the 100 m mark. The way through was open; the test never steered. **No generation change was made.**

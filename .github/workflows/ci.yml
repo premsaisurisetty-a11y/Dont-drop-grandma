@@ -48,7 +48,7 @@ jobs:
     name: Browser tests
     needs: checks
     runs-on: ubuntu-24.04 # pinned: this image comes with Google Chrome, which the tests drive
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       PYTHONUNBUFFERED: 1 # show each check as it happens, so a hang is easy to place
     steps:
@@ -70,6 +70,16 @@ jobs:
         run: /usr/bin/google-chrome --version
       - name: The three builds the browser tests open
         run: npm run build && npm run build:poki && npm run build:single
-      - name: All ten browser suites
-        timeout-minutes: 50
+      - name: All browser suites
+        timeout-minutes: 80
         run: npm run test:e2e
+      # Screenshots, game state, console messages and a trace of whatever failed (tests/e2e/run.py).
+      # The tests play with a fresh, empty browser profile, so there is nothing private in them.
+      - name: Keep the evidence
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-test-evidence
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7

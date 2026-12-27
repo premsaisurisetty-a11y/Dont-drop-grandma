@@ -37,6 +37,11 @@ export const CARRIER_BONES = [
 /** Speeds the locomotion clips were authored for (m/s): tuning.player.walkSpeed / sprintSpeed. */
 const DESIGN: Partial<Record<BaseClip, number>> = { Walk: 3.2, Run: 5.0, Carry_Walk: 3.2, Carry_Run: 5.0 };
 const LOCOMOTION = new Set<BaseClip>(['Walk', 'Run', 'Carry_Walk', 'Carry_Run']);
+/** How fast the body goes after a handle that gets away (per second), and how gently it straightens up again. */
+const REACH_OUT = 26;
+const REACH_BACK = 8;
+/** Ease towards `want`: quickly when reaching further, slowly when relaxing. */
+const reachEase = (cur: number, want: number, dt: number) => cur + (want - cur) * (1 - Math.exp(-dt * (want > cur ? REACH_OUT : REACH_BACK)));
 /** Reach assist limits: torso bend (rad), model slide (m), arm stretch (factor). */
 export const REACH = { lean: 0.6, leanLow: 1.05, squat: 0.2, shift: 0.15, stretch: 1.12 };
 /** Thigh + shin length (m) used to keep the feet planted while squatting. */
@@ -493,7 +498,7 @@ export class PlayerAnimator {
       sp.quaternion.copy(this.spineClip);
       sp.updateMatrixWorld(true);
     }
-    this.lean += (leanWant - this.lean) * Math.min(1, dt * 8);
+    this.lean = reachEase(this.lean, leanWant, dt);
     // a handle near the floor: squat (only when bowing isn't enough)
     let squatWant = 0;
     if (sp && excess > 0) {
@@ -501,7 +506,7 @@ export class PlayerAnimator {
       const low = THREE.MathUtils.clamp((_c.y - g.point.y) / 0.35, 0, 1);
       squatWant = THREE.MathUtils.clamp(excess * 1.4 * low, 0, REACH.squat);
     }
-    this.squat += (squatWant - this.squat) * Math.min(1, dt * 8);
+    this.squat = reachEase(this.squat, squatWant, dt);
     this.applySquat();
     this.applyLean();
     // still out of reach after leaning: slide the whole model a little towards the handle
@@ -512,7 +517,8 @@ export class PlayerAnimator {
       excess2 = Math.max(excess2, _s.distanceTo(_targets[i]!) - 0.98 * (arm.a + arm.b));
     }
     const shiftWant = THREE.MathUtils.clamp(excess2, 0, REACH.shift);
-    this.reachShift += (shiftWant - this.reachShift) * Math.min(1, dt * 8);
+    // what lean and squat haven't covered yet, at once: it follows the handle, which moves smoothly by itself
+    this.reachShift = shiftWant > this.reachShift ? shiftWant : reachEase(this.reachShift, shiftWant, dt);
     // position (not add): the offset is recomputed every frame, so it never accumulates
     root.getWorldPosition(_c);
     _c.subVectors(g.point, _c).setY(0);

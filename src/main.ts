@@ -26,7 +26,9 @@ import { DebugOverlay } from './ui/DebugOverlay';
 import { PlaytestLog } from './dev/PlaytestLog';
 import { trafficThreats } from './sim/Danger';
 import { createAssetManager } from './rendering/assets';
+import { AutoQuality } from './rendering/AutoQuality';
 import { installErrorToast } from './ui/ErrorToast';
+import { explainStart, missingSupport } from './platform/support';
 
 installErrorToast();
 
@@ -69,6 +71,8 @@ function loadingScreen() {
 const loading = loadingScreen();
 
 const pokiBuild = import.meta.env.MODE === 'poki';
+/** a little under 1/30 s, so a 60 Hz screen lands on every second frame */
+const MENU_FRAME_MS = 30;
 
 async function boot() {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -94,11 +98,12 @@ async function boot() {
   };
   const touch = new TouchInput(unlockAudio);
   /** Picture and motion choices → renderer, page and subtitles. Runs at start and on every change. */
+  const autoQuality = new AutoQuality(progress.data.settings.autoStep);
   const applySettings = () => {
     const s = progress.data.settings;
     const still = wantsStill(s.reducedMotion);
     document.body.classList.toggle('calm', still);
-    renderer.applySettings({ quality: s.quality, still, shake: s.shake });
+    renderer.applySettings({ quality: s.quality, still, shake: s.shake, autoStep: autoQuality.step });
     hud.setSubtitles(s.subtitles);
   };
   let autopilot = !pokiBuild && params.has('autopilot') ? new Autopilot(sim) : null;
@@ -249,7 +254,12 @@ async function boot() {
       onError: (t) => {
         console.warn('[net]', t);
         if (m !== match) return;
-        if (hud.current === 'screen-room') lobby.problem('room-status', t);
+        if (m.rejected) {
+          void leaveOnline().then(() => {
+            hud.show('screen-online');
+            lobby.problem('online-status', t);
+          });
+        } else if (hud.current === 'screen-room') lobby.problem('room-status', t);
         else if (!m.started) lobby.problem('online-status', t);
         else if (explainNet(t).over) {
           // the room is gone: say so somewhere they can act on it, not in a passing toast
@@ -264,7 +274,7 @@ async function boot() {
   };
   const enterOnline = async (how: 'create' | 'quick' | { code: string }) => {
     if (match) await match.leave().catch(() => {});
-    match = newMatch();
+    const mine = (match = newMatch());
     lobby.reset();
     lobby.setBusy(true);
     lobby.status(
@@ -275,6 +285,7 @@ async function boot() {
       if (how === 'create') await match.hostRoom();
       else if (how === 'quick') await match.quickPlay();
       else await match.joinRoom(how.code);
+      if (match !== mine) return; // turned away while joining: the reason is already on screen
       lobby.render(match);
       hud.show('screen-room');
       lobby.status('online-status', '');
@@ -386,7 +397,7 @@ async function boot() {
   applySettings();
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', applySettings);
   hud.show('screen-title');
-  if (params.has('playtest')) document.getElementById('btn-playtest')!.style.display = 'block';
+  if (!pokiBuild && params.has('playtest')) document.getElementById('btn-playtest')!.style.display = 'block';
   window.addEventListener('pagehide', bankDistance);
   const inviteCode = poki?.getURLParam?.('room') || params.get('room');
   if (inviteCode) {
@@ -520,29 +531,54 @@ async function boot() {
 
   if (!pokiBuild) {
     // Used by the standalone browser tests.
-    (window as unknown as { __ddg: unknown }).__ddg = { sim, renderer, assets, autopilot, get debug() { return debug; }, progress, audio, log, hud, touch, highlights, get match() { return match; } };
+    (window as unknown as { __ddg: unknown }).__ddg = { sim, renderer, assets, autopilot, get debug() { return debug; }, progress, audio, log, hud, touch, highlights, autoQuality, get match() { return match; } };
   }
 
-  const debug = new DebugOverlay(sim, log);
+  const debug = pokiBuild ? null : new DebugOverlay(sim, log); // F3 is for us, not for players
   let acc = 0;
   let last = performance.now();
-  let fpsFrames = 0;
-  let fpsTime = 0;
+  let judged = last;
+  let drawn = 0;
   let gripQueued = false;
   const lastJumpState = new Map<number, boolean>();
 
+  // The browser can take the graphics away at any time (driver reset, a phone short of memory, a laptop waking up).
+  // Don't play on blind: a solo run waits; three.js puts everything back when the browser allows it.
+  let pictureLost = false;
+  canvas.addEventListener('webglcontextlost', () => {
+    pictureLost = true;
+    document.body.classList.add('no-picture');
+    if (!online() && sim.phase === 'playing') {
+      if (hud.current === null) pause();
+      else sim.pause(true);
+    }
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    pictureLost = false;
+    document.body.classList.remove('no-picture');
+  });
+
   const frame = (now: number) => {
     requestAnimationFrame(frame);
+    // a menu over a waiting or paused game: 30 pictures a second look the same and spare the battery
+    if (pictureLost && !online()) return; // nothing to draw on (an online game carries on for the others)
+    const resting = hud.current !== null && !online() && (sim.phase === 'ready' || sim.phase === 'paused');
+    if (resting && now - drawn < MENU_FRAME_MS) return;
+    drawn = now;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     if (commercialBreakActive) return;
-    fpsFrames++;
-    fpsTime += dt;
-    if (fpsTime > 2) {
-      renderer.adaptQuality(fpsFrames / fpsTime);
-      fpsFrames = 0;
-      fpsTime = 0;
-    }
+    // judge the graphics by real play only: menus are drawn at half rate on purpose
+    if (progress.data.settings.quality === 'auto' && hud.current === null && !document.hidden) {
+      const took = (now - judged) / 1000;
+      if (took > 1) autoQuality.settle(); // the tab was away, not slow
+      else if (autoQuality.frame(took)) {
+        progress.data.settings.autoStep = autoQuality.step;
+        progress.save();
+        applySettings();
+      }
+    } else autoQuality.settle();
+    judged = now;
 
     // global keys
     if (input.consume('KeyE') || touch.consumeGrab()) gripQueued = true;
@@ -623,7 +659,7 @@ async function boot() {
     if (match?.started) {
       const peers = match.slots.filter((s) => s.kind === 'human').length;
       const lat = match.hostId && !match.isHost() ? match.transport.latency(match.hostId) : null;
-      const text = `${match.isHost() ? 'Host' : 'Online'} · ${peers} player${peers > 1 ? 's' : ''} · room ${match.code}${lat !== null ? ` · ${Math.round(lat)} ms` : ''}${!match.isHost() && match.snapsReceived === 0 ? ' · waiting for the host…' : ''}`;
+      const text = `${match.isHost() ? 'Host' : 'Online'} · ${peers} player${peers > 1 ? 's' : ''} · room ${match.code}${lat !== null ? ` · ${Math.round(lat)} ms` : ''}${!match.isHost() && (match.snapsReceived === 0 || match.stalled) ? ' · waiting for the host…' : ''}`;
       if (netBadge.textContent !== text) netBadge.textContent = text;
     } else if (match && hud.current === 'screen-room' && (lobbyTimer -= dt) <= 0) {
       lobbyTimer = 1;
@@ -641,7 +677,7 @@ async function boot() {
     }
     renderer.setPortraitRect(hud.portraitRect());
     renderer.render(alpha, dt);
-    debug.update(dt, {
+    debug?.update(dt, {
       role: match?.started ? (match.isHost() ? 'host' : 'client') : 'offline',
       ping: match?.started && match.hostId && !match.isHost() ? match.transport.latency(match.hostId) : null,
     });
@@ -708,7 +744,10 @@ async function boot() {
   }
 }
 
-boot().catch((e) => {
-  console.error(e);
-  loading.fail('The game couldn’t start: ' + (e instanceof Error ? e.message : String(e)));
-});
+const missing = missingSupport();
+if (missing) loading.fail(missing);
+else
+  boot().catch((e) => {
+    console.error(e);
+    loading.fail(explainStart(e));
+  });

@@ -128,7 +128,7 @@ with sync_playwright() as p:
     for q in ('low', 'medium', 'high'):
         pick(pg, 'quality', q); pg.wait_for_timeout(150); levels.append(pg.evaluate(ratio))
     check(levels == [[0.75, False, 512, 30], [1, True, 1024, 80], [1, True, 2048, 80]], f'graphics levels change resolution, shadows and effects {levels}')
-    pg.evaluate("() => { for (let i = 0; i < 20; i++) window.__ddg.renderer.adaptQuality(5) }"); check(pg.evaluate(ratio)[0] == 1, 'a chosen level stays put (only Auto adapts)')
+    pg.evaluate("() => { const a = window.__ddg.autoQuality; for (let i = 0; i < 400; i++) a.frame(0.2) }"); check(pg.evaluate(ratio)[0] == 1, 'a chosen level stays put (only Auto adapts)'); check(pg.evaluate('() => window.__ddg.autoQuality.step') == 4, 'and Auto itself would have gone all the way down at 5 frames a second')
     pick(pg, 'quality', 'low'); pick(pg, 'motion', 'on'); pg.wait_for_timeout(250)
     check(pg.evaluate("() => document.body.classList.contains('calm') && window.__ddg.renderer.cues.still && window.__ddg.renderer.effects.still"), 'Reduce motion reaches the page, the cues and the effects')
     q0 = pg.evaluate("() => window.__ddg.renderer.stage.chairQuat.toArray()"); pg.wait_for_timeout(500)
@@ -140,7 +140,7 @@ with sync_playwright() as p:
     shot(pg, 'settings')
     pg.reload(); pg.wait_for_function('window.__ddg !== undefined', timeout=60000)
     s = pg.evaluate(SAVED)
-    check(s['settings'] == {'sensitivity': 2, 'shake': 1, 'reducedMotion': 'on', 'subtitles': False, 'quality': 'low'} and abs(s['volumes']['music'] - 0.3) < 0.01, f'saved on this device: {s["settings"]}')
+    check(s['settings'] == {'sensitivity': 2, 'shake': 1, 'reducedMotion': 'on', 'subtitles': False, 'quality': 'low', 'autoStep': 0} and abs(s['volumes']['music'] - 0.3) < 0.01, f'saved on this device: {s["settings"]}')
     check(pg.evaluate(ratio)[0] == 0.75 and pg.evaluate("() => document.body.classList.contains('calm')"), 'and in force again after a reload')
     pg.click('#btn-play'); pg.evaluate(CALM); pg.keyboard.press('KeyE'); until(pg, CARRY)
     pg.evaluate("() => { const g = window.__ddg.sim.grandma; g.line = 'Hello?'; g.lineTimer = 9 }"); pg.wait_for_timeout(200)
@@ -154,15 +154,19 @@ with sync_playwright() as p:
     check(0.01 < full < 0.2 and none == 0 and calm == 0, f'camera shake: {full * 100:.0f} cm at most at 100%, none at 0% or with reduced motion')
     pg.keyboard.press('Escape'); pg.click('#btn-pause-settings'); pg.click('#btn-settings-reset'); pg.wait_for_timeout(200)
     s = pg.evaluate(SAVED)
-    check(s['settings'] == {'sensitivity': 1, 'shake': 0.5, 'reducedMotion': 'auto', 'subtitles': True, 'quality': 'auto'} and s['volumes']['music'] == 0.6 and pg.input_value('#vol-music') == '0.6' and pg.is_checked('#quality-auto'), 'Reset to default puts everything back')
+    check(s['settings'] == {'sensitivity': 1, 'shake': 0.5, 'reducedMotion': 'auto', 'subtitles': True, 'quality': 'auto', 'autoStep': 0} and s['volumes']['music'] == 0.6 and pg.input_value('#vol-music') == '0.6' and pg.is_checked('#quality-auto'), 'Reset to default puts everything back')
     pg.keyboard.press('Escape'); pg.wait_for_timeout(200); check(pg.evaluate(SCREEN) == 'screen-pause', 'Settings opened from the pause menu goes back there')
 
     print('# Pause, resume, hidden tab')
     t0 = pg.evaluate("() => window.__ddg.sim.time"); pg.wait_for_timeout(600)
     check(pg.evaluate("() => window.__ddg.sim.time") == t0, 'paused: the clock stands still')
-    pg.wait_for_timeout(400); check(pg.evaluate(bus)['voice'] < 0.02, 'paused: Grandma is quiet, the tune is far away')
+    # listen to the voice channel itself: Chrome does not refresh gain.value on a channel nothing is playing through, so reading it proves nothing
+    listen = """() => new Promise(done => { const a = window.__ddg.audio, n = a.ctx.createAnalyser(), o = a.ctx.createOscillator(), d = new Float32Array(n.fftSize); a.bus.voice.connect(n); o.connect(a.bus.voice); o.start();
+        const t0 = a.ctx.currentTime; let loud = 0; const f = () => { const t = a.ctx.currentTime - t0; if (t > 0.5) { n.getFloatTimeDomainData(d); loud = Math.max(loud, ...d.map(Math.abs)) } if (t < 1) setTimeout(f, 40); else { o.stop(); o.disconnect(); a.bus.voice.disconnect(n); done(+loud.toFixed(4)) } }; f() })"""
+    heard = pg.evaluate(listen); check(heard < 0.01 and until(pg, f"() => ({bus})().music < 0.12", 10), f'paused: Grandma is quiet ({heard}), the tune is far away')
     pg.keyboard.press('Escape'); pg.wait_for_timeout(500)
     check(pg.evaluate("() => window.__ddg.sim.time") > t0 and pg.evaluate(SCREEN) is None, 'Escape resumes')
+    heard = pg.evaluate(listen); check(heard > 0.3, f'and Grandma can be heard again ({heard})')
     hide = "(h) => { Object.defineProperty(document, 'hidden', { value: h, configurable: true }); document.dispatchEvent(new Event('visibilitychange')) }"
     pg.evaluate(hide, True); pg.wait_for_timeout(300)
     check(pg.evaluate("() => window.__ddg.audio.ctx.state") == 'suspended' and pg.evaluate("() => window.__ddg.sim.phase") == 'paused', 'hidden tab: silent, and a solo run pauses itself')
@@ -172,7 +176,8 @@ with sync_playwright() as p:
 
     print('# Results')
     pg = open_page(); pg.click('#btn-play'); pg.evaluate(CALM); pg.keyboard.press('KeyE'); until(pg, CARRY)
-    pg.evaluate("""() => { const d = window.__ddg, s = d.sim; d.progress.data.endlessRecords.normal = 80; d.hud.bestAtStart = 80; s.streamCourse(-124); s.checkpointIndex = 4; s.restartFromCheckpoint(); s.time = 83.4; s.cookiesCollected = 5; s.drops = 2 }"""); pg.wait_for_timeout(700)
+    pg.evaluate("""() => { const d = window.__ddg, s = d.sim; d.progress.data.endlessRecords.normal = 80; d.hud.bestAtStart = 80; s.streamCourse(-124); s.checkpointIndex = 4; s.restartFromCheckpoint(); s.time = 83.4; s.cookiesCollected = 5; s.drops = 2; s.wig.on = false }"""); pg.wait_for_timeout(700)
+    # (no wig this time: it flies off when she falls, and one that lands on you is a rescue, which rightly beats a clean stretch)
     pg.keyboard.down('Space'); pg.evaluate("() => window.__ddg.sim.chair.applyTorqueImpulse({x:0,y:0,z:900}, true)")
     pg.locator('#screen-fail.visible').wait_for(timeout=30000); pg.keyboard.up('Space'); pg.wait_for_timeout(200)
     check(pg.evaluate(SCREEN) == 'screen-fail', 'a jump key held down as she falls does not press the new button')
@@ -199,7 +204,7 @@ with sync_playwright() as p:
 
     print('# Lobby')
     ctx = browser.new_context(viewport={'width': 960, 'height': 560})
-    # both games share one software-rendered process here: Low graphics keeps the host from stalling past the test network's 2.5 s timeout
+    # both games share one software-rendered process here: Low graphics keeps the host from stalling past the test network's 6 s timeout
     ctx.add_init_script(RETURNING.replace("tutorial: 'done'", "tutorial: 'done', settings: { quality: 'low' }"))
     A, B = ctx.new_page(), ctx.new_page()
     for x in (A, B): x.on('pageerror', lambda e: errors.append(str(e)))
@@ -211,14 +216,14 @@ with sync_playwright() as p:
     r = rows(A); check('you' in r[0] and 'host' in r[0] and 'Bot' in r[1] and 'empty' in r[3], f'alone: you are the host, a bot fills in {r}')
     check('host' in A.inner_text('#room-conn') and 'START WITH BOTS' in A.inner_text('#btn-start'), 'connection line and START WITH BOTS')
     B.goto(f'{URL}?net=local&room={code}'); B.wait_for_function('window.__ddg && window.__ddg.match && window.__ddg.match.slots.length === 2', timeout=60000)
-    check(until(A, "() => /A friend joined/.test(document.getElementById('room-status').textContent)", 5) and A.is_disabled('#btn-start'), 'the host is told, and cannot start before everyone is ready')
+    check(until(A, "() => /A friend joined/.test(document.getElementById('room-status').textContent)", 30) and A.is_disabled('#btn-start'), 'the host is told, and cannot start before everyone is ready')
     check(B.is_disabled('#room-route-story') and not B.is_visible('#btn-start') and B.is_visible('#btn-ready'), 'the guest sees the route but only the host can change it')
     pick(A, 'room-route', 'story'); pick(A, 'room-difficulty', 'hard')
-    check(until(B, "() => document.getElementById('room-route-story').checked && document.getElementById('room-difficulty-hard').checked", 5), 'route and difficulty reach the guest')
-    B.click('#btn-ready'); check(until(A, "() => !document.getElementById('btn-start').disabled && /Everyone is ready/.test(document.getElementById('room-status').textContent)", 5), 'ready → START'); A.wait_for_timeout(300); shot(A, 'lobby_host'); shot(B, 'lobby_guest')
+    check(until(B, "() => document.getElementById('room-route-story').checked && document.getElementById('room-difficulty-hard').checked", 30), 'route and difficulty reach the guest')
+    B.click('#btn-ready'); check(until(A, "() => !document.getElementById('btn-start').disabled && /Everyone is ready/.test(document.getElementById('room-status').textContent)", 30), 'ready → START'); A.wait_for_timeout(300); shot(A, 'lobby_host'); shot(B, 'lobby_guest')
     A.click('#btn-room-leave')
     check(until(B, "() => window.__ddg.match.isHost() && /You’re the host/.test(document.getElementById('room-conn').textContent)", 15), 'the host leaves: the guest takes over the room and is told so'); B.wait_for_timeout(300)
-    check(until(B, "() => /host/i.test(document.getElementById('toast').textContent)", 3), f'“{B.inner_text("#toast")}”')
+    check(until(B, "() => /host/i.test(document.getElementById('toast').textContent)", 30), f'“{B.inner_text("#toast")}”')
     B.evaluate("() => window.__ddg.match.cb.onError('Lost connection to multiplayer server')")
     check('lost the connection' in B.inner_text('#room-conn') and 'bad' in B.get_attribute('#room-conn', 'class'), 'a lost connection is said plainly, not with a code')
     ctx.close()
@@ -231,8 +236,10 @@ with sync_playwright() as p:
         const c = document.querySelector('.screen.visible .card') || document.querySelector('.menu-col'); if (c.scrollWidth > c.clientWidth + 1) bad.push('scrolls sideways');
         for (const x of document.querySelectorAll('.screen.visible .seg span, .screen.visible .btn, .screen.visible .chip')) if (x.scrollWidth > x.clientWidth + 1 && x.clientWidth) bad.push('text cut: ' + x.textContent.trim());
         return bad }"""
-    for w, h in [(320, 568), (360, 640), (390, 844), (430, 932), (568, 320), (667, 375), (844, 390), (932, 430), (768, 1024)]:
+    for w, h in [(320, 568), (360, 640), (360, 800), (375, 812), (390, 844), (412, 915), (430, 932), (568, 320), (667, 375), (800, 360), (812, 375), (844, 390), (915, 412), (932, 430), (768, 1024), (1024, 768)]:
         pg = open_page(URL + '?net=local', viewport={'width': w, 'height': h}, is_mobile=True, has_touch=True, device_scale_factor=1)
+        # buttons and text are what is checked here: a coarse 3D picture behind them saves minutes on machines without a graphics card
+        pg.evaluate("() => { const r = window.__ddg.renderer; r.applySettings({ quality: 'low', still: false, shake: 0 }); r.renderer.setPixelRatio(0.1) }")
         bad = []
         see = lambda tag, sels: bad.extend(f'{tag}: {x}' for x in pg.evaluate(FIT, sels))
         pg.wait_for_timeout(250)

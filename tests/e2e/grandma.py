@@ -32,6 +32,8 @@ def check(cond, msg):
     if not cond: ok = False
 
 def until(page, js, timeout_s=15, every_ms=150):
+    # it returns the moment the state is there, so patience costs nothing; slow machines draw 2 frames a second
+    timeout_s = max(timeout_s, 45)
     import time
     t0 = time.time()
     while time.time() - t0 < timeout_s:

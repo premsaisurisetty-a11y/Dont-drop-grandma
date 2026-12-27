@@ -1,0 +1,45 @@
+# Does the game also work in Firefox and in WebKit (Safari's engine)? Started by hand: Actions → Other browsers → Run workflow.
+name: Other browsers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browsers:
+    name: Firefox and WebKit
+    runs-on: ubuntu-24.04 # this image comes with Firefox and its driver
+    timeout-minutes: 30
+    env:
+      PYTHONUNBUFFERED: 1
+      LIBGL_ALWAYS_SOFTWARE: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: npm ci
+      - run: npm run build
+      - run: pip install selenium==4.55.0
+      - name: WebKit, a virtual screen and a virtual sound card
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y webkit2gtk-driver xvfb dbus-x11 pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink
+      - run: xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" dbus-run-session python3 tests/e2e/browsers.py firefox webkit --shots test-results
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: other-browsers
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7

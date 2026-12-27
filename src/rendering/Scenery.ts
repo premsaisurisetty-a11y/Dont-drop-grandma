@@ -155,6 +155,7 @@ export function buildBatch(kit: SceneryKit, placements: Placement[], name = 'sce
       const mesh = new THREE.InstancedMesh(part.geometry, part.material, list.length);
       mesh.name = `${prop}`;
       mesh.userData.sharedResources = true;
+      mesh.userData.size = Math.max(...def.size) * Math.max(...list.map((p) => Math.max(p.sx, p.sy, p.sz)));
       mesh.castShadow = def.cast;
       mesh.receiveShadow = true;
       list.forEach((p, i) => {

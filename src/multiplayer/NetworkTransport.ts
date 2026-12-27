@@ -23,8 +23,11 @@ export interface NetworkTransport {
   leaveRoom(): Promise<void>;
   /** to = peer id, omitted = everyone in the room */
   sendReliable(data: string, to?: string): void;
+  /** for snapshots and key presses only: may be lost, late or skipped when a newer one exists */
   sendUnreliable(data: string, to?: string): void;
   disconnect(): void;
+  /** Host: is there a place left at the table? For transports that send strangers to open rooms. */
+  setOpen?(open: boolean): void;
   /** average round-trip latency to a peer in ms, if known */
   latency(peer: string): number | null;
   on(fn: (e: TransportEvent) => void): () => void;

@@ -173,7 +173,7 @@ with sync_playwright() as p:
     ep.goto(f'http://127.0.0.1:{PORT}/index.html')
     ep.wait_for_function('window.__ddg !== undefined', timeout=30000)
     ep.evaluate("() => setTimeout(() => { throw new Error('deliberate test error') }, 0)")
-    ep.locator('#error-toast button').wait_for(timeout=5000)
+    ep.locator('#error-toast button').wait_for(timeout=60000)
     print('crash toast shown')
     ep.close()
     browser.close()

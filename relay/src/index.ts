@@ -6,12 +6,13 @@
  * Uses SQLite-backed Durable Objects (supported on Cloudflare's free tier, no card needed).
  */
 
+import { MAX_PLAYERS, RELAY, RELAY_VERSION, Room } from './room';
+
 export interface Env {
   ROOMS: DurableObjectNamespace;
   LOBBY: DurableObjectNamespace;
 }
 
-const MAX_PLAYERS = 4;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LEN = 5;
 
@@ -30,23 +31,11 @@ const json = (body: unknown, status = 200) =>
 const normalizeCode = (raw: string | null) =>
   (raw ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-const randomId = () => `p${Math.random().toString(36).slice(2, 8)}`;
-
 const randomCode = () => {
   let out = '';
   for (let i = 0; i < CODE_LEN; i++) out += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]!;
   return out;
 };
-
-interface PeerMeta {
-  id: string;
-  joinedAt: number;
-}
-
-type ClientPacket =
-  | { t: 'send'; to?: string; data: string }
-  | { t: 'ping'; ts: number }
-  | { t: 'leave' };
 
 interface LobbyEntry {
   count: number;
@@ -60,7 +49,7 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { headers: CORS_HEADERS });
 
     const url = new URL(request.url);
-    if (url.pathname === '/health') return json({ ok: true });
+    if (url.pathname === '/health') return json({ ok: true, version: RELAY_VERSION });
 
     if (url.pathname === '/quick') {
       const lobby = env.LOBBY.get(env.LOBBY.idFromName('global'));
@@ -126,42 +115,40 @@ export class LobbyDO {
   }
 }
 
-/** One Durable Object per active room (up to 4 players, WebSocket Hibernation API). */
+/** One Durable Object per active room (up to 4 players, WebSocket Hibernation API). What a room does is in room.ts. */
 export class RoomDO {
-  private roomCode = '';
+  private room: Room;
+  private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private ctx: DurableObjectState,
     private env: Env,
-  ) {}
-
-  private listPeers(): { ws: WebSocket; meta: PeerMeta }[] {
-    const out: { ws: WebSocket; meta: PeerMeta }[] = [];
-    for (const ws of this.ctx.getWebSockets()) {
-      const meta = ws.deserializeAttachment() as PeerMeta | null;
-      if (meta) out.push({ ws, meta });
-    }
-    out.sort((a, b) => a.meta.joinedAt - b.meta.joinedAt);
-    return out;
+  ) {
+    this.room = new Room({ now: () => Date.now(), list: (code, count) => this.ctx.waitUntil(this.updateLobby(code, count)) }, this.ctx.getWebSockets());
+    this.watch();
   }
 
-  private safeSend(ws: WebSocket, obj: unknown): void {
-    try {
-      ws.send(JSON.stringify(obj));
-    } catch {
-      /* socket already closing */
+  /** Look around every 2 s while anybody is here; an empty room costs nothing. */
+  private watch(): void {
+    if (this.room.size && this.timer === null)
+      this.timer = setInterval(() => {
+        this.room.tick();
+        this.watch();
+      }, RELAY.tickMs);
+    else if (!this.room.size && this.timer !== null) {
+      clearInterval(this.timer);
+      this.timer = null;
     }
   }
 
-  private async updateLobby(count: number): Promise<void> {
-    if (!this.roomCode) return;
+  private async updateLobby(code: string, count: number): Promise<void> {
     try {
       const lobby = this.env.LOBBY.get(this.env.LOBBY.idFromName('global'));
       await lobby.fetch(
         new Request('https://lobby/update', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: this.roomCode, count }),
+          body: JSON.stringify({ code, count }),
         }),
       );
     } catch {
@@ -170,125 +157,51 @@ export class RoomDO {
   }
 
   async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    this.roomCode = normalizeCode(url.searchParams.get('room'));
-    const mode = url.searchParams.get('mode') ?? 'join';
-    const peers = this.listPeers();
-
-    if (mode === 'join' && peers.length === 0) {
-      const pair = new WebSocketPair();
-      const [client, server] = [pair[0], pair[1]];
-      server.accept();
-      this.safeSend(server, { t: 'error', message: `Room ${this.roomCode} not found (check the code or make sure the host is still in the room)` });
-      server.close(4004, 'Room not found');
-      return new Response(null, { status: 101, webSocket: client });
-    }
-
-    if (mode === 'create' && peers.length > 0) {
-      const pair = new WebSocketPair();
-      const [client, server] = [pair[0], pair[1]];
-      server.accept();
-      this.safeSend(server, { t: 'error', code: 'occupied', message: 'Room code already in use' });
-      server.close(4009, 'Room occupied');
-      return new Response(null, { status: 101, webSocket: client });
-    }
-
-    if (peers.length >= MAX_PLAYERS) {
-      const pair = new WebSocketPair();
-      const [client, server] = [pair[0], pair[1]];
-      server.accept();
-      this.safeSend(server, { t: 'error', message: `Room ${this.roomCode} is full` });
-      server.close(4003, 'Room full');
-      return new Response(null, { status: 101, webSocket: client });
-    }
-
+    const q = new URL(request.url).searchParams;
+    this.room.code = normalizeCode(q.get('room'));
+    const mode = q.get('mode') ?? 'join';
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
-    this.ctx.acceptWebSocket(server);
 
-    const id = randomId();
-    const meta: PeerMeta = { id, joinedAt: Date.now() + Math.random() * 0.001 };
-    server.serializeAttachment(meta);
-
-    const updated = this.listPeers();
-    const leader = updated[0]?.meta.id ?? id;
-
-    this.safeSend(server, {
-      t: 'welcome',
-      id,
-      room: this.roomCode,
-      leader,
-      peers: updated.filter((p) => p.meta.id !== id).map((p) => p.meta.id),
-    });
-
-    for (const p of updated) {
-      if (p.meta.id !== id) this.safeSend(p.ws, { t: 'peerJoin', peer: id, leader });
+    if (mode === 'lane') {
+      this.ctx.acceptWebSocket(server);
+      if (!this.room.joinLane(server, q.get('peer') ?? '', q.get('key') ?? '', Number(q.get('lane')))) server.close(4001, 'Not in this room');
+      return new Response(null, { status: 101, webSocket: client });
     }
 
-    await this.updateLobby(updated.length);
+    const no = this.room.refusal(mode);
+    if (no) {
+      server.accept();
+      server.send(JSON.stringify(no.packet));
+      server.close(no.code, no.reason);
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    this.ctx.acceptWebSocket(server);
+    this.room.join(server, Number(q.get('v')) >= 2 ? 2 : 1);
+    this.watch();
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    if (typeof message !== 'string') return;
-    const sender = ws.deserializeAttachment() as PeerMeta | null;
-    if (!sender) return;
-
-    let pkt: ClientPacket;
-    try {
-      pkt = JSON.parse(message) as ClientPacket;
-    } catch {
-      return;
-    }
-
-    if (pkt.t === 'ping') {
-      this.safeSend(ws, { t: 'pong', ts: pkt.ts });
-      return;
-    }
-    if (pkt.t === 'leave') {
-      try {
-        ws.close(1000, 'left');
-      } catch {
-        /* already closed */
-      }
-      await this.handleDisconnect(ws);
-      return;
-    }
-    if (pkt.t === 'send') {
-      const out = { t: 'msg', from: sender.id, data: pkt.data };
-      for (const p of this.listPeers()) {
-        if (p.meta.id === sender.id) continue;
-        if (pkt.to && p.meta.id !== pkt.to) continue;
-        this.safeSend(p.ws, out);
-      }
-    }
+    this.room.message(ws, message);
+    this.watch();
   }
 
-  async webSocketClose(ws: WebSocket): Promise<void> {
-    await this.handleDisconnect(ws);
+  async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    this.room.closed(ws);
+    this.watch();
+    try {
+      // finish the closing handshake (Cloudflare asks for this before compatibility date 2026-04-07)
+      if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) ws.close(code, reason);
+      else ws.close();
+    } catch {
+      /* already closed from our side */
+    }
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
-    await this.handleDisconnect(ws);
-  }
-
-  private async handleDisconnect(ws: WebSocket): Promise<void> {
-    const sender = ws.deserializeAttachment() as PeerMeta | null;
-    if (!sender) return;
-    const prevPeers = this.listPeers();
-    const prevLeader = prevPeers[0]?.meta.id ?? null;
-    // Clear attachment so duplicate close/error events are idempotent.
-    ws.serializeAttachment(null);
-
-    const remaining = prevPeers.filter((p) => p.meta.id !== sender.id);
-    const leader = remaining[0]?.meta.id ?? null;
-    const leaderChanged = leader !== null && leader !== prevLeader;
-
-    for (const p of remaining) {
-      this.safeSend(p.ws, { t: 'peerLeave', peer: sender.id });
-      if (leaderChanged && leader) this.safeSend(p.ws, { t: 'leader', peer: leader });
-    }
-
-    await this.updateLobby(remaining.length);
+    this.room.closed(ws);
+    this.watch();
   }
 }

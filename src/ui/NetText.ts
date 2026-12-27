@@ -7,7 +7,7 @@ export interface NetProblem {
 
 const RULES: [RegExp, string, boolean?][] = [
   [/quick play is not available/i, 'Quick play isn’t available here. Create a room and share the code instead.'],
-  [/room is full/i, 'That room is already full (4 players).'],
+  [/room (\w+ )?is full/i, 'That room is already full.'],
   [/different game version/i, 'You and the host have different versions of the game. Refresh the page and try again.'],
   [/host disconnected — leave/i, 'The host left, so this room has closed. Create a new one to keep playing.', true],
   [/not found or full/i, 'No room with that code, or it’s full. Check the code with your friend.'],

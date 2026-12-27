@@ -32,6 +32,8 @@ def check(cond, msg):
     if not cond: ok = False
 
 def until(page, js, timeout_s=15, every_ms=150):
+    # it returns the moment the state is there, so patience costs nothing; slow machines draw 2 frames a second
+    timeout_s = max(timeout_s, 45)
     import time
     t0 = time.time()
     while time.time() - t0 < timeout_s:
@@ -63,7 +65,7 @@ FORCE = """() => { const s = window.__ddg.sim; if (s.__forced) return; s.__force
   const orig = s.step.bind(s);
   s.step = (inp) => { const r = orig(inp); const f = window.__force;
     if (f.lowGrip) s.human.grip = 0.1;
-    if (f.emergency) s.grandma.emergency = true;
+    if (f.emergency && s.phase === 'playing') { s.grandma.slip = 1; s.grandma.emergency = true; s.grandma.emergencyTimer = s.emergencyWindow } // countdown held open, or she falls at once
     return r; } }"""
 
 def start(page, url, route=None, tap=False):

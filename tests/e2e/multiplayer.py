@@ -105,7 +105,7 @@ with sync_playwright() as p:
 
     # host leaves -> client takes over
     A.close()
-    B.wait_for_function("window.__ddg.match.role === 'host'", timeout=10000)
+    B.wait_for_function("window.__ddg.match.role === 'host'", timeout=30000)
     B.wait_for_timeout(800)
     sb = B.evaluate(STATE)
     print('migrated B:', sb)

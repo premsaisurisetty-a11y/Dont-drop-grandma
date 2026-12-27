@@ -11,6 +11,9 @@ interface Wire {
   count?: number;
 }
 
+/** Longer than any pause of a tab that is still alive: two games drawn in software on one slow machine can stand still for 3 s. Closing a tab says goodbye at once. */
+const GONE_MS = 6000;
+
 /**
  * Same-machine transport over BroadcastChannel: every tab of the game on this origin can
  * see each other. Used for development and automated multiplayer tests without the internet.
@@ -28,6 +31,7 @@ export class LocalTransport implements NetworkTransport {
   private bc: BroadcastChannel | null = null;
   private emitter = new Emitter();
   private hb: number | null = null;
+  private bye = () => this.disconnect();
   private openRooms = new Map<string, { count: number; seen: number }>();
 
   constructor(
@@ -39,13 +43,20 @@ export class LocalTransport implements NetworkTransport {
     if (this.bc) return;
     this.bc = new BroadcastChannel('ddg-local-net');
     this.bc.onmessage = (ev) => this.onWire(ev.data as Wire);
-    window.addEventListener('pagehide', () => this.disconnect());
+    window.addEventListener('pagehide', this.bye);
     this.hb = window.setInterval(() => this.heartbeat(), 400);
   }
 
   private post(w: Omit<Wire, 'from'>): void {
     const msg = { ...w, from: this.id };
-    const send = () => this.bc?.postMessage(msg);
+    const bc = this.bc;
+    const send = () => {
+      try {
+        bc?.postMessage(msg);
+      } catch {
+        /* closed meanwhile */
+      }
+    };
     // unreliable messages get jitter (may reorder); reliable ones keep their order
     if (this.lagMs > 0) setTimeout(send, w.k === 'data' && !w.reliable ? this.lagMs * (0.8 + Math.random() * 0.4) : this.lagMs);
     else send();
@@ -56,7 +67,7 @@ export class LocalTransport implements NetworkTransport {
     this.post({ room: this.room, k: 'hb' });
     if (this.leader === this.id) this.post({ room: this.room, k: 'announce', count: this.members.length });
     const now = performance.now();
-    for (const m of [...this.members]) if (m !== this.id && now - (this.lastSeen.get(m) ?? now) > 2500) this.dropMember(m);
+    for (const m of [...this.members]) if (m !== this.id && now - (this.lastSeen.get(m) ?? now) > GONE_MS) this.dropMember(m);
   }
 
   private setMembers(list: string[]): void {
@@ -174,7 +185,16 @@ export class LocalTransport implements NetworkTransport {
 
   disconnect(): void {
     if (this.room) this.bc?.postMessage({ room: this.room, from: this.id, k: 'bye' });
-    if (this.hb) clearInterval(this.hb);
+    if (this.hb !== null) clearInterval(this.hb);
+    this.hb = null;
+    window.removeEventListener('pagehide', this.bye);
+    const bc = this.bc;
+    this.bc = null;
+    if (bc) {
+      bc.onmessage = null;
+      if (this.lagMs > 0) setTimeout(() => bc.close(), this.lagMs * 2); // what was just said still has to go out
+      else bc.close();
+    }
     this.room = null;
   }
 

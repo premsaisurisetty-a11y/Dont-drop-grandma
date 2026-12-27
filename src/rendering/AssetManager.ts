@@ -46,6 +46,8 @@ export interface AssetSpec {
   autoplay?: string;
   castShadow?: boolean;
   receiveShadow?: boolean;
+  /** Mesh or material names whose shadow falls inside a bigger part's anyway: not drawn a second time for it. */
+  noShadow?: string[];
 }
 
 export interface AssetInstance {
@@ -146,7 +148,7 @@ export class AssetManager {
           const m = o as THREE.Mesh;
           if (!m.isMesh) return;
           if ((o as THREE.SkinnedMesh).isSkinnedMesh) skinned = true;
-          m.castShadow = spec.castShadow ?? true;
+          m.castShadow = (spec.castShadow ?? true) && !spec.noShadow?.some((n) => n === m.name || n === (m.material as THREE.Material).name);
           m.receiveShadow = spec.receiveShadow ?? false;
         });
         const loaded: Loaded = { gltf, skinned };

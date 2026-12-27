@@ -237,7 +237,7 @@ with sync_playwright() as p:
             check(a == b, 'reduced motion: the cues hold still')
         else:
             shot(pg, 'danger_cues')
-            pg.evaluate("() => { const r = window.__ddg.renderer; r.adaptQuality = () => {}; r.renderer.setPixelRatio(1) }")
+            pg.evaluate("() => { window.__ddg.progress.data.settings.quality = 'medium'; window.__ddg.renderer.renderer.setPixelRatio(1) }")
             check(until(pg, "() => window.__ddg.renderer.portraitLive && document.getElementById('rage-face').classList.contains('live')", 15), 'Grandma’s real face is drawn in the HUD window'); pg.wait_for_timeout(300); shot(pg, 'portrait')
             pg.evaluate("() => window.__ddg.renderer.renderer.setPixelRatio(0.75)")
             check(until(pg, "() => !document.getElementById('rage-face').classList.contains('live') && document.querySelector('#rage-emoji svg') !== null", 5), 'slow devices get the drawn face instead')
@@ -265,7 +265,7 @@ with sync_playwright() as p:
     print('# Phone layouts (simulated viewports)')
     HUD = ['#rage-face', '#rage .col', '#top-center', '#stats', '.balance-panel', '#grips', '#t-pause', '#t-grab', '#t-steady', '#t-run', '#t-jump', '#prompt', '#tutorial', '#surprise']
     SOS = ['#rage-face', '#rage .col', '#top-center', '#stats', '.balance-panel', '#grips', '#t-pause', '#t-grab', '#t-run', '#t-jump', '#prompt', '#emergency']
-    for w, h in [(320, 568), (360, 640), (390, 844), (430, 932), (568, 320), (667, 375), (844, 390), (932, 430), (768, 1024), (1024, 768)]:
+    for w, h in [(320, 568), (360, 640), (360, 800), (375, 812), (390, 844), (412, 915), (430, 932), (568, 320), (667, 375), (800, 360), (812, 375), (844, 390), (915, 412), (932, 430), (768, 1024), (1024, 768)]:
         pg = open_page(viewport={'width': w, 'height': h}, is_mobile=True, has_touch=True, device_scale_factor=1)
         fits = lambda sel: pg.evaluate("(s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight }", sel)
         bad = []
