@@ -5,6 +5,7 @@ Runs the browser suites and, when one fails, leaves behind what you need to see 
     python3 tests/e2e/run.py players endless    only these
     python3 tests/e2e/run.py --out DIR          where to put the evidence (default: test-results)
     python3 tests/e2e/run.py --repeat 5 players the same suite several times: every run must pass
+    python3 tests/e2e/run.py --condition lowfps the same on a different kind of machine (conditions.py)
 
 A failing suite never stops the others, and nothing is ever retried to turn red into green. On a failure
 the suite is run once more with Playwright tracing on: that second run is evidence only and cannot change
@@ -23,6 +24,7 @@ import json, os, re, runpy, shutil, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUITES = ['smoke', 'endless', 'multiplayer', 'peerjs', 'relay', 'grandma', 'chair', 'players', 'vehicles', 'environment', 'firsttime', 'presentation', 'robust']
 SUITE_TIMEOUT_S = 20 * 60
+SLOWER = 3  # …times that when a slower machine is asked for
 MAX_CAPTURES = 10  # per run: enough to see a pattern, not enough to fill a disk
 FAILED = re.compile(r'^\s*FAIL[: ]')
 
@@ -31,6 +33,7 @@ STATE = """() => {
   const d = window.__ddg, out = { screen: [...document.querySelectorAll('.screen.visible')].map(e => e.id), hidden: document.hidden,
     size: [innerWidth, innerHeight, devicePixelRatio], cores: navigator.hardwareConcurrency };
   if (performance.memory) out.heapMB = +(performance.memory.usedJSHeapSize / 1048576).toFixed(1);
+  if (window.__events) out.events = window.__events.slice(-40); // what happened, in order (states.py)
   if (!d) return { ...out, note: 'no debug hooks on this page (Poki build, or the game has not started)' };
   const r = (v, n = 2) => typeof v === 'number' ? +v.toFixed(n) : v, xyz = p => p && [r(p.x), r(p.y), r(p.z)], s = d.sim, R = d.renderer;
   const safe = f => { try { return f() } catch (e) { return 'n/a: ' + e.message } };
@@ -158,8 +161,11 @@ def watch(out, trace):
     PlaywrightContextManager.__exit__ = leaving
     return w
 
-def run_one(name, out, trace):
+def run_one(name, out, trace, condition):
     sys.path.insert(0, HERE)
+    if condition:
+        import conditions
+        conditions.apply(condition)
     watch(out, trace)
     sys.argv = [os.path.join(HERE, f'{name}.py')]
     runpy.run_path(sys.argv[0], run_name='__main__')
@@ -169,18 +175,19 @@ def run_one(name, out, trace):
 
 ON_GITHUB = os.environ.get('GITHUB_ACTIONS') == 'true'
 
-def play(name, out, trace=False):
+def play(name, out, trace=False, condition=None):
     """Run one suite in its own process, showing and keeping its output. Returns what happened."""
     os.makedirs(out, exist_ok=True)
     t0, failed = time.time(), []
-    cmd = [sys.executable, '-u', os.path.abspath(__file__), '--child', name, out] + (['--trace'] if trace else [])
+    cmd = [sys.executable, '-u', os.path.abspath(__file__), '--child', name, out] + (['--trace'] if trace else []) + (['--condition', condition] if condition else [])
     with open(os.path.join(out, 'log.txt'), 'w') as log:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', start_new_session=True)
         import signal, threading
         def give_up():
-            failed.append(f'took longer than {SUITE_TIMEOUT_S // 60} minutes and was stopped')
+            failed.append(f'took longer than {limit // 60} minutes and was stopped')
             os.killpg(p.pid, signal.SIGKILL)
-        timer = threading.Timer(SUITE_TIMEOUT_S, give_up)
+        limit = SUITE_TIMEOUT_S * (SLOWER if condition else 1)
+        timer = threading.Timer(limit, give_up)
         timer.start()
         last = []
         for line in p.stdout:
@@ -201,8 +208,11 @@ def annotate(result):
 
 def main(argv):
     opt = lambda k, d: argv[argv.index(k) + 1] if k in argv else d
-    out, repeat = os.path.abspath(opt('--out', 'test-results')), int(opt('--repeat', '1'))
-    skip = {argv.index(k) + 1 for k in ('--out', '--repeat') if k in argv}
+    out, repeat, condition = os.path.abspath(opt('--out', 'test-results')), int(opt('--repeat', '1')), opt('--condition', None)
+    skip = {argv.index(k) + 1 for k in ('--out', '--repeat', '--condition') if k in argv}
+    sys.path.insert(0, HERE)
+    from conditions import CONDITIONS
+    if condition and condition not in CONDITIONS: sys.exit(f"No such condition: {condition}. There are: {', '.join(CONDITIONS)}")
     names = [a for i, a in enumerate(argv) if not a.startswith('--') and i not in skip] or SUITES
     unknown = [n for n in names if n not in SUITES]
     if unknown: sys.exit(f"No such suite: {', '.join(unknown)}. There are: {', '.join(SUITES)}")
@@ -213,10 +223,10 @@ def main(argv):
             where = os.path.join(out, name if repeat == 1 else f'{name}-{k + 1}')
             if ON_GITHUB: print(f'::group::{name}', flush=True)
             else: print(f'\n━━ {name} ━━', flush=True)
-            r = play(name, where)
+            r = play(name, where, condition=condition)
             if not r['passed'] and repeat == 1:
                 print(f'\n━━ {name} FAILED. Running it once more with tracing, for evidence only: the result above stands. ━━', flush=True)
-                again = play(name, os.path.join(where, 'traced'), trace=True)
+                again = play(name, os.path.join(where, 'traced'), trace=True, condition=condition)
                 r['second_run'] = 'also failed: ' + '; '.join(again['failed'][:3]) if not again['passed'] else 'passed (so the failure does not happen every time)'
             if ON_GITHUB: print('::endgroup::', flush=True)
             if r['passed']: shutil.rmtree(where, ignore_errors=True)
@@ -239,5 +249,5 @@ def main(argv):
 if __name__ == '__main__':
     if '--child' in sys.argv:
         i = sys.argv.index('--child')
-        run_one(sys.argv[i + 1], sys.argv[i + 2], '--trace' in sys.argv)
+        run_one(sys.argv[i + 1], sys.argv[i + 2], '--trace' in sys.argv, sys.argv[sys.argv.index('--condition') + 1] if '--condition' in sys.argv else None)
     else: sys.exit(main(sys.argv[1:]))

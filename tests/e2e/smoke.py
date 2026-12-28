@@ -7,6 +7,7 @@ the autopilot finishes the level in a real browser; screenshots for review.
 import http.server, socketserver, threading, functools, sys, os, time
 from playwright.sync_api import sync_playwright
 from returning import RETURNING, pick  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
+from states import drawn, until
 
 ROOT = os.path.join(os.path.dirname(__file__), '..', '..', 'dist')
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -46,8 +47,7 @@ with sync_playwright() as p:
     page.goto(f'http://127.0.0.1:{PORT}/index.html')
     page.wait_for_function('window.__ddg !== undefined', timeout=30000)
     pick(page, 'route', 'story')  # Endless is the default; this test covers the story route
-    page.wait_for_timeout(300)
-    page.wait_for_timeout(800)
+    drawn(page)
     shot(page, '01_title')
     page.click('#btn-play')
     page.locator('#prompt.visible[data-lesson="grab"]').wait_for()
@@ -71,9 +71,10 @@ with sync_playwright() as p:
     page.keyboard.press('Space'); page.wait_for_timeout(250); shot(page, '04_solo_jump')
     page.wait_for_timeout(1200)
     # restart key
-    page.keyboard.press('KeyR'); page.wait_for_timeout(500)
+    page.evaluate("() => { window.__restarts = 0; window.__ddg.sim.events.on('restart', () => window.__restarts++) }")
+    page.keyboard.press('KeyR'); again = until(page, '() => window.__restarts === 1'); drawn(page)
     s = state(page); print('after R:', s)
-    if s['phase'] != 'playing' or s['fallen']: ok = False; print('FAIL: restart')
+    if not again or s['phase'] != 'playing' or s['fallen'] or abs(s['z']) > 1: ok = False; print('FAIL: restart')
 
     # ── 2. autopilot run in the real browser ──
     page.goto(f'http://127.0.0.1:{PORT}/index.html?autopilot')
@@ -81,7 +82,7 @@ with sync_playwright() as p:
     page.click('#btn-play')
     t0 = time.time(); shots = {7: '05_slalom', 15.5: '06_truck', 19.5: '07_doors', 21.5: '08_milk', 24.5: '09_lamp', 28.5: '10_balls', 30.6: '11_hurdle'}
     won = False
-    while time.time() - t0 < 330:
+    while time.time() - t0 < 900:  # she needs about 75 s of game time; a machine that draws little takes several times that
         page.wait_for_timeout(500)
         s = state(page)
         for k in list(shots):
@@ -92,7 +93,7 @@ with sync_playwright() as p:
         if s['phase'] == 'won':
             won = True; break
     print('autopilot final:', s, 'wall', round(time.time() - t0, 1), 's')
-    page.wait_for_timeout(1500)
+    drawn(page)
     shot(page, '12_victory')
     if not won: ok = False; print('FAIL: autopilot did not win')
 
@@ -103,13 +104,13 @@ with sync_playwright() as p:
     page.keyboard.press('KeyE')
     page.wait_for_function('window.__ddg.sim.carriers().length === 2 && window.__ddg.sim.chair.translation().y > 0.85', timeout=20000)
     page.evaluate("() => { const s = window.__ddg.sim; s.chair.applyTorqueImpulse({x:0,y:0,z:700}, true); }")
-    page.wait_for_timeout(700); shot(page, '13_falling')
-    page.locator('#screen-fail.visible').wait_for()
+    drawn(page); shot(page, '13_falling')
+    page.locator('#screen-fail.visible').wait_for(timeout=60000)
     s = state(page); print('forced drop:', s)
     vis = page.evaluate("() => document.getElementById('screen-fail').classList.contains('visible')")
     shot(page, '14_fail')
     if not (s['phase'] == 'failed' and vis): ok = False; print('FAIL: failure flow')
-    page.keyboard.press('KeyR'); page.wait_for_timeout(500)
+    page.keyboard.press('KeyR'); until(page, "() => window.__ddg.sim.phase === 'playing'"); drawn(page)
     s = state(page); print('retry:', s)
     if s['phase'] != 'playing' or s['carriers'] != 2: ok = False; print('FAIL: retry from checkpoint')
 
@@ -130,7 +131,7 @@ with sync_playwright() as p:
     print(f'fps (software GL, no GPU): {fps:.1f}')
     # ── debug overlay (F3) ──
     page.keyboard.press('F3')
-    page.wait_for_timeout(700)
+    until(page, "() => /FPS[^]*bodies/.test(document.getElementById('debug-overlay').textContent)", 30)
     dbg = page.evaluate("() => { const e = document.getElementById('debug-overlay'); return { shown: getComputedStyle(e).display !== 'none', text: e.textContent } }")
     print('debug overlay:', dbg)
     if not dbg['shown'] or 'FPS' not in dbg['text'] or 'bodies' not in dbg['text']: ok = False; print('FAIL: F3 debug overlay')
@@ -144,7 +145,7 @@ with sync_playwright() as p:
     ph.goto(f'http://127.0.0.1:{PORT}/index.html')
     ph.wait_for_function('window.__ddg !== undefined', timeout=30000)
     pick(ph, 'route', 'story')  # the touch lessons below are the story route's living room
-    ph.wait_for_timeout(300)
+    drawn(ph)
     ph.evaluate("() => window.__ddg.sim.setAiCount(1)")
     ph.tap('#btn-play')
     ph.get_by_text('Tap GRAB at a glowing handle', exact=True).wait_for()

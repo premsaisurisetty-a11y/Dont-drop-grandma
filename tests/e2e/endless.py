@@ -2,11 +2,13 @@
 Endless mode in a real browser.
 Usage:  npm run build && python3 tests/e2e/endless.py [--shots DIR]
 Checks: route picker switches to Endless, chunks stream (and unload) while carrying, hazards and
-cookies follow the chunks, 3 drops end the run, NEW RUN gives a fresh map, switching back to the story works.
+cookies follow the chunks; every drop costs one life and RETRY stays on the same map; the third ends the run; NEW RUN
+gives three lives and a fresh map; switching back to the story works.
 """
 import http.server, socketserver, threading, functools, sys, os, time
 from playwright.sync_api import sync_playwright
 from returning import RETURNING, pick  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
+from states import RECORD, drawn, events, until
 
 ROOT = os.path.join(os.path.dirname(__file__), '..', '..', 'dist')
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -35,7 +37,11 @@ STATE = """() => { const d = window.__ddg, s = d.sim, r = d.renderer;
   return { course: s.course, seed: s.seed, phase: s.phase, dist: Math.floor(s.distance), drops: s.drops, runOver: s.runOver,
            chunks: [...s.chunks.keys()], chunkMeshes: r.chunkGroups.size, movers: s.movers.length, moverMeshes: r.movers.size,
            cookies: s.cookies.length, cookieMeshes: r.cookies.size, endlessClass: document.body.classList.contains('endless'),
+           time: s.time, distance: s.distance, checkpoint: s.checkpointIndex, screen: d.hud.current,
            hud: document.getElementById('distance').textContent, lives: document.getElementById('lives').getAttribute('aria-label') } }"""
+
+# What the loaded route is made of: two maps are the same only if every obstacle, cookie and moving thing is
+MAP = """() => JSON.stringify([...window.__ddg.sim.chunks.values()].map(c => [c.index, c.theme.name, c.templates, c.boxes, c.movers, c.cookies.map(k => [k.x, k.z])]))"""
 
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path='/usr/bin/google-chrome', headless=True,
@@ -49,7 +55,7 @@ with sync_playwright() as p:
     page.goto(f'http://127.0.0.1:{PORT}/index.html')
     page.wait_for_function('window.__ddg !== undefined', timeout=30000)
     pick(page, 'route', 'endless')
-    page.wait_for_timeout(500)
+    check(until(page, "() => window.__ddg.sim.course === 'endless' && document.body.classList.contains('endless') && window.__ddg.renderer.chunkGroups.size === window.__ddg.sim.chunks.size"), 'the picked route is loaded and drawn')
     shot(page, 'e01_title_endless')
     s = page.evaluate(STATE); print('picked endless:', s)
     check(s['course'] == 'endless' and s['endlessClass'], 'route picker switches to endless')
@@ -61,11 +67,13 @@ with sync_playwright() as p:
     page.click('#btn-play')
     t0 = time.time(); taken = set(); maxChunks = 0; mismatch = 0
     for name, at in [('e02_start', 3), ('e03_running', 15), ('e04_further', 30), ('e05_far', 45)]:
-        while time.time() - t0 < 200:
+        while time.time() - t0 < 600:  # 45 seconds of game take minutes at two pictures a second
             s = page.evaluate(STATE)
             maxChunks = max(maxChunks, len(s['chunks']))
             if s['moverMeshes'] != s['movers'] or s['cookieMeshes'] != s['cookies'] or s['chunkMeshes'] != len(s['chunks']): mismatch += 1
-            if s['phase'] == 'failed': page.keyboard.press('KeyR')
+            if s['phase'] == 'failed':
+                page.keyboard.press('KeyR')
+                if not until(page, "() => window.__ddg.sim.phase !== 'failed'"): break
             if page.evaluate('window.__ddg.sim.time') >= at: break
             page.wait_for_timeout(400)
         shot(page, name); taken.add(name)
@@ -79,28 +87,45 @@ with sync_playwright() as p:
     # ── three drops → run over → new run ──
     page.goto(f'http://127.0.0.1:{PORT}/index.html')
     page.wait_for_function('window.__ddg !== undefined', timeout=30000)
+    page.evaluate(RECORD)
     page.click('#btn-play')
     page.keyboard.press('KeyE')
-    seed0 = page.evaluate('window.__ddg.sim.seed')
-    for i in range(3):
-        page.wait_for_function('window.__ddg.sim.carriers().length === 2 && window.__ddg.sim.chair.translation().y > 0.85', timeout=20000)
+    seed0, map0 = page.evaluate('window.__ddg.sim.seed'), page.evaluate(MAP)
+    for drop in (1, 2, 3):
+        # a live game, with the lives this drop should find: the fail screen of the drop before must be gone
+        ready = until(page, f"""() => {{ const d = window.__ddg, s = d.sim; return s.phase === 'playing' && d.hud.current === null && s.drops === {drop - 1}
+            && s.carriers().length === 2 && s.chair.translation().y > 0.85 }}""")
+        check(ready, f'life {drop}: playing, carrying, {drop - 1} drops so far')
+        check(until(page, f"() => document.getElementById('lives').getAttribute('aria-label') === '{4 - drop} lives left'"), f'life {drop}: {4 - drop} lives in the HUD')
+        check(page.evaluate('window.__ddg.sim.seed') == seed0, f'life {drop}: still the same map')
         page.evaluate("() => window.__ddg.sim.chair.applyTorqueImpulse({x:0,y:0,z:900}, true)")
-        page.wait_for_function("document.getElementById('screen-fail').classList.contains('visible')", timeout=20000)
-        if i == 0: shot(page, 'e06_one_drop')
-        if i < 2: page.keyboard.press('KeyR')
+        check(until(page, f"() => {{ const d = window.__ddg; return d.sim.phase === 'failed' && d.sim.drops === {drop} && d.hud.current === 'screen-fail' }}"), f'drop {drop}: counted, and the fail screen is up')
+        s = page.evaluate(STATE); stats = page.inner_text('#fail-stats')
+        check(s['runOver'] == (drop == 3) and len(events(page, 'failed')) == drop and len(events(page, 'runOver')) == (drop == 3), f'drop {drop}: {"the run is over" if drop == 3 else "the run goes on"}')
+        if drop < 3:
+            left = 3 - drop
+            check(f"{left} {'life' if left == 1 else 'lives'} left" in stats and 'RETRY' in page.inner_text('#btn-retry'), f'drop {drop}: the screen says {left} left, and RETRY ({stats!r})')
+            if drop == 1: shot(page, 'e06_one_drop')
+            page.keyboard.press('KeyR')
     s = page.evaluate(STATE)
     retry = page.inner_text('#btn-retry'); stats = page.inner_text('#fail-stats'); msg = page.inner_text('#fail-msg')
     print('run over:', msg, '|', stats, '|', retry)
     shot(page, 'e07_run_over')
     check(s['runOver'] and 'RUN OVER' in msg and 'NEW RUN' in retry, 'run-over screen')
-    page.keyboard.press('KeyR'); page.wait_for_timeout(800)
+    told = events(page, 'runOver')[-1:]
+    check(bool(told) and told[0]['stats']['drops'] == 3 and s['seed'] == seed0, 'the run that ended had three drops, all on one map')
+    page.keyboard.press('KeyR')
+    check(until(page, "() => window.__ddg.sim.phase === 'playing' && !window.__ddg.sim.runOver && window.__ddg.hud.current === null"), 'R starts a new run')
     s = page.evaluate(STATE); print('new run:', s)
     check(s['phase'] == 'playing' and s['drops'] == 0 and s['seed'] != seed0, 'new run has a fresh map')
+    check(page.evaluate(MAP) != map0 and events(page, 'course')[-1]['seed'] == s['seed'], 'and not only a new number: the obstacles are different ones')
+    check(s['checkpoint'] == -1 and s['distance'] < 5 and s['time'] < 20 and min(s['chunks']) == 0, f"distance, clock and checkpoints start again ({s['distance']:.1f} m, {s['time']:.1f} s)")
+    check(until(page, "() => document.getElementById('lives').getAttribute('aria-label') === '3 lives left' && window.__ddg.renderer.chunkGroups.size === window.__ddg.sim.chunks.size"), 'three lives again, and the new map is drawn')
 
     # ── back to the story route ──
-    page.keyboard.press('Escape'); page.wait_for_timeout(300)
-    page.click('#btn-pause-menu'); page.wait_for_timeout(500)
-    pick(page, 'route', 'story'); page.wait_for_timeout(500)
+    page.keyboard.press('Escape'); check(until(page, "() => window.__ddg.hud.current === 'screen-pause' && window.__ddg.sim.phase === 'paused'"), 'Escape pauses')
+    page.click('#btn-pause-menu'); check(until(page, "() => window.__ddg.hud.current === 'screen-title' && window.__ddg.sim.phase === 'ready'"), 'and the menu is one button away')
+    pick(page, 'route', 'story'); until(page, "() => window.__ddg.sim.course === 'story'"); drawn(page)
     s = page.evaluate(STATE); print('story again:', s)
     check(s['course'] == 'story' and not s['endlessClass'] and s['chunkMeshes'] == 0, 'switch back to Road to Bingo')
     shot(page, 'e08_story_again')
