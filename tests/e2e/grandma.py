@@ -2,13 +2,14 @@
 Browser checks for the Blender Grandma (grandma.glb).
 Usage:  npm run build && npm run build:single && python3 tests/e2e/grandma.py [--shots DIR]
 Covers: GLB loads and replaces the procedural Grandma; moods drive face + body clips; sneeze / wake-up
-one-shots; tantrum slipper; wig pops off (bald fringe shows, flying wig uses the GLB mesh) and comes
-back; a real drop (model follows the fallen body); Story + Endless; procedural fallback when the GLB
+one-shots; tantrum slipper; wig pops off (watched picture by picture: bald fringe shows, flying wig uses the
+GLB mesh, is a thing of its own) and comes back, fetched by a bot or by the player; a real drop (model follows the fallen body); Story + Endless; procedural fallback when the GLB
 is blocked; mobile viewport; single-file build; multiplayer (client mirrors the host's Grandma).
 """
 import functools, http.server, os, socketserver, sys, threading
 from playwright.sync_api import sync_playwright
 from returning import RETURNING, pick  # not a first-time player: no tutorial (tests/e2e/firsttime.py covers it)
+from states import RECORD, drawn, events, until
 
 HERE = os.path.dirname(__file__)
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -30,16 +31,6 @@ def check(cond, msg):
     global ok
     print(('  ok  ' if cond else 'FAIL  ') + msg)
     if not cond: ok = False
-
-def until(page, js, timeout_s=15, every_ms=150):
-    # it returns the moment the state is there, so patience costs nothing; slow machines draw 2 frames a second
-    timeout_s = max(timeout_s, 45)
-    import time
-    t0 = time.time()
-    while time.time() - t0 < timeout_s:
-        if page.evaluate(js): return True
-        page.wait_for_timeout(every_ms)
-    return False
 
 def shot(page, name, close=True):
     """Full frame + a 3x crop around Grandma (the normal gameplay camera is far away)."""
@@ -73,13 +64,30 @@ def force(page, **kw):
     kw.setdefault('surprise', None)  # clear any forced surprise unless one is asked for
     page.evaluate("(f) => { window.__force = f }", kw)
 
+# Look at the wig in every picture, right after the game has drawn it. A bot may bring it back within a second, and a slow
+# machine may draw only one picture in that time: whatever was drawn while it was off is all there is to see, and all of it counts.
+WATCH_WIG = """() => { if (window.__wigs) return; window.__wigs = []; const d = window.__ddg, s = d.sim, r = d.renderer, G = r.glbGrandma;
+  const look = () => { requestAnimationFrame(look); const o = r.looseWig.position, c = s.chair.translation(), b = s.wig.body && s.wig.body.translation();
+    window.__wigs.push({ on: s.wig.on, wig: G.wig.visible, bald: G.bald.visible, loose: r.looseWig.visible, own: !!s.wig.body && s.wig.body.handle !== s.chair.handle,
+      fromHead: b ? Math.hypot(b.x - c.x, b.y - c.y - 1.1, b.z - c.z) : 0, drawnOff: b ? Math.hypot(o.x - b.x, o.y - b.y, o.z - b.z) : 0 }) };
+  requestAnimationFrame(look) }"""
+def pop_wig(page):
+    """Pops the wig and waits until a picture shows it off. Returns (those pictures, how it came back if it has already)."""
+    for tries in range(8):
+        n = page.evaluate("() => { window.__wigs.length = 0; const n = window.__events.length; window.__ddg.sim.popWig(); return n }")
+        until(page, "() => window.__wigs.some(w => !w.on) || window.__ddg.sim.wig.on")
+        off = [w for w in page.evaluate("() => window.__wigs") if not w['on']]
+        back = [e['state'] for e in page.evaluate("(n) => window.__events.slice(n)", n) if e['type'] == 'wig' and e['state'] != 'off']
+        if off: return off, back
+        print(f'  (a bot had the wig back before a single picture was drawn: {back}; popping it again)')
+    return [], []
+
 def start(page, url, route=None):
     page.goto(url)
     page.wait_for_function('window.__ddg !== undefined', timeout=60000)
     if route: pick(page, 'route', route)
     page.click('#btn-play')
-    page.wait_for_function("window.__ddg.sim.phase === 'playing'", timeout=20000)
-    page.wait_for_timeout(600)
+    until(page, "() => window.__ddg.sim.phase === 'playing' && window.__ddg.hud.current === null"); drawn(page, 3)
 
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path='/usr/bin/google-chrome', headless=True,
@@ -100,56 +108,73 @@ with sync_playwright() as p:
     check(i['base'] == 'Idle_Seated', f"calm → Idle_Seated ({i['base']})")
     check(i['bald'] is False and i['slipper'] is False, 'bald fringe and tantrum slipper start hidden')
     shot(pg, 'g01_endless_seated')
-    pg.evaluate(FORCE)
+    pg.evaluate(RECORD); pg.evaluate(FORCE)
     for mood, clip, key in (('HAPPY', 'Idle_Seated', 'happy'), ('CELEBRATING', 'Cheer', None), ('ANGRY', 'Angry', 'angry'), ('SCARED', 'Brace', None)):
         force(pg, mood=mood)
-        good = until(pg, f"() => window.__ddg.renderer.glbGrandma.animator.baseClip === '{clip}'", 6)
-        pg.wait_for_timeout(500)
+        good = until(pg, f"() => window.__ddg.renderer.glbGrandma.animator.baseClip === '{clip}'")
+        if key: until(pg, f"() => window.__ddg.renderer.glbGrandma.animator.weight('{key.capitalize()}') > 0.8", 20)
         i = pg.evaluate(INFO)
         check(good, f'{mood} → {clip} ({i["base"]})')
         if key: check(i[key] > 0.8, f'{mood} face shape key {key} = {i[key]:.2f}')
+        drawn(pg)
         shot(pg, f'g02_{mood.lower()}')
     force(pg, surprise='sneeze')
-    check(until(pg, "() => window.__ddg.renderer.glbGrandma.animator.oneShotClip === 'Sneeze'", 6), 'sneeze surprise → Sneeze one-shot')
-    pg.wait_for_timeout(300); shot(pg, 'g03_sneeze')
+    check(until(pg, "() => window.__ddg.renderer.glbGrandma.animator.oneShotClip === 'Sneeze'"), 'sneeze surprise → Sneeze one-shot')
+    drawn(pg); shot(pg, 'g03_sneeze')
     force(pg, mood='SLEEPING')
-    check(until(pg, "() => window.__ddg.renderer.glbGrandma.animator.baseClip === 'Sleep'", 6), 'SLEEPING → Sleep')
-    pg.wait_for_timeout(800)
+    check(until(pg, "() => window.__ddg.renderer.glbGrandma.animator.baseClip === 'Sleep'"), 'SLEEPING → Sleep')
+    until(pg, "() => window.__ddg.renderer.grandma.zzz.visible && window.__ddg.renderer.glbGrandma.animator.weight('Sleepy') > 0.8", 20)
     i = pg.evaluate(INFO); check(i['zzz'] and i['sleepy'] > 0.8, f"sleeping: zzz shown ({i['zzz']}), Sleepy face ({i['sleepy']:.2f})")
     shot(pg, 'g04_sleep')
     force(pg)
-    check(until(pg, "() => window.__ddg.renderer.glbGrandma.animator.oneShotClip === 'WakeUp'", 6), 'waking up → WakeUp one-shot')
+    check(until(pg, "() => window.__ddg.renderer.glbGrandma.animator.oneShotClip === 'WakeUp'"), 'waking up → WakeUp one-shot')
     force(pg, tantrum=True)
-    check(until(pg, "() => window.__ddg.renderer.glbGrandma.slipper.visible", 6), 'tantrum → slipper in her hand')
-    pg.wait_for_timeout(400); shot(pg, 'g05_tantrum')
+    check(until(pg, "() => window.__ddg.renderer.glbGrandma.slipper.visible"), 'tantrum → slipper in her hand')
+    drawn(pg); shot(pg, 'g05_tantrum')
     force(pg)
-    pg.wait_for_function("window.__ddg.sim.tantrumTimer <= 0", timeout=10000)
-    # wig pops off, then a player brings it back
-    pg.evaluate("() => window.__ddg.sim.popWig()")
-    pg.wait_for_timeout(150)  # look straight away: a bot teammate can fetch the wig within a second
-    i = pg.evaluate(INFO)
-    check(i['wig'] is False and i['bald'] is True and i['loose'], f"wig off: wig hidden, bald fringe shown, flying wig drawn ({i['wig']}, {i['bald']}, {i['loose']}, on={pg.evaluate('() => window.__ddg.sim.wig.on')})")
+    check(until(pg, "() => window.__ddg.sim.tantrumTimer <= 0"), 'the tantrum passes')
+    # wig pops off, flies by itself, and comes back
+    until(pg, "() => window.__ddg.sim.wig.on"); pg.evaluate(WATCH_WIG); drawn(pg)
+    off, back = pop_wig(pg)
+    i = off[0] if off else {'wig': None, 'bald': None, 'loose': None}
+    check(bool(off) and all(w['wig'] is False and w['bald'] is True and w['loose'] for w in off), f"wig off: wig hidden, bald fringe shown, flying wig drawn ({i['wig']}, {i['bald']}, {i['loose']}, in all {len(off)} pictures so far)")
+    check([e['state'] for e in events(pg, 'wig')].count('off') >= 1 and all(w['own'] for w in off), 'the simulation said so, and the wig has a body of its own')
     check(pg.evaluate("() => window.__ddg.renderer.looseWig.children[0].geometry === window.__ddg.renderer.glbGrandma.wig.geometry"), 'flying wig uses the GLB wig mesh')
     shot(pg, 'g06_wig_off')
-    pg.wait_for_timeout(1200)
-    # walk the player onto the wig (a bot teammate may already have fetched it)
+    # it leaves her head, and what is drawn goes where the body goes (a bot may cut the flight short: then the next one is watched)
+    far = 0
+    for _ in range(8):
+        until(pg, "() => window.__ddg.sim.wig.on || window.__wigs.some(w => w.fromHead > 0.5)")
+        flight = [w for w in pg.evaluate("() => window.__wigs") if not w['on']]
+        far = max([far] + [w['fromHead'] for w in flight])
+        check(all(w['wig'] is False and w['bald'] is True and w['loose'] and w['drawnOff'] < 0.5 for w in flight), f'{len(flight)} more pictures: drawn where it flies, never on her head as well')
+        if far > 0.5: break
+        off, back = pop_wig(pg)
+    check(far > 0.5, f'it flies off by itself ({far:.2f} m from her head)')
+    # a teammate or the player brings it back
     pg.evaluate("""() => { const s = window.__ddg.sim; if (!s.wig.body) return; const w = s.wig.body.translation(); s.human.body.setTranslation({x: w.x, y: 0.8, z: w.z}, true) }""")
-    check(until(pg, "() => window.__ddg.sim.wig.on", 8), 'wig rescued')
+    check(until(pg, "() => window.__ddg.sim.wig.on"), 'wig rescued'); drawn(pg)
     i = pg.evaluate(INFO); check(i['wig'] and not i['bald'] and not i['loose'], 'wig back on, bald fringe hidden again')
+    check(events(pg, 'wig')[-1]['state'] in ('back', 'rescued'), f"by {'the player' if events(pg, 'wig')[-1]['state'] == 'rescued' else 'a bot'}, not because time ran out")
+    # and the player can always do it: the bots keep their distance this time
+    before = pg.evaluate("() => window.__ddg.sim.wigRescues")
+    pg.evaluate("""() => { const s = window.__ddg.sim; for (const p of s.players) if (p.isAI) { const t = p.body.translation(); p.body.setTranslation({ x: t.x + 3, y: t.y, z: t.z + 3 }, true) }
+      s.popWig(); const w = s.wig.body.translation(); s.human.body.setTranslation({ x: w.x, y: 0.8, z: w.z }, true) }""")
+    check(until(pg, f"() => window.__ddg.sim.wigRescues === {before + 1} && window.__ddg.sim.wig.on") and events(pg, 'wig')[-1]['state'] == 'rescued', 'the player fetches it: counted as a rescue'); drawn(pg)
+    i = pg.evaluate(INFO); check(i['wig'] and not i['bald'] and not i['loose'], 'and it is back on her head')
     pg.close()
 
     # a real drop on a fresh run: the model follows the fallen body
     pg = page_for(viewport={'width': 1280, 'height': 720})
     start(pg, 'http://127.0.0.1:4185/index.html', 'endless')
     pg.keyboard.press('KeyE')
-    pg.wait_for_function('window.__ddg.sim.carriers().length === 2 && window.__ddg.sim.chair.translation().y > 0.85', timeout=20000)
+    check(until(pg, "() => window.__ddg.sim.carriers().length === 2 && window.__ddg.sim.chair.translation().y > 0.85"), 'carrying')
     pg.evaluate("() => { window.__ddg.sim.chair.applyTorqueImpulse({x:0,y:0,z:700}, true) }")
-    check(until(pg, "() => window.__ddg.sim.grandma.fallen", 8), 'Grandma falls off the chair')
-    pg.wait_for_timeout(400)
+    check(until(pg, "() => window.__ddg.sim.grandma.fallen"), 'Grandma falls off the chair')
+    check(until(pg, "() => window.__ddg.renderer.glbGrandma.animator.baseClip === 'Brace'"), 'falling → Brace'); drawn(pg)
     d = pg.evaluate("""() => { const r = window.__ddg.renderer, s = window.__ddg.sim, b = s.grandma.body.translation(), o = r.glbGrandma.inst.object.position;
       return Math.hypot(o.x - b.x, o.y + 0.35 - b.y, o.z - b.z) }""")
     check(d < 0.4, f'model follows the fallen body ({d:.2f} m)')
-    check(pg.evaluate(INFO)['base'] == 'Brace', 'falling → Brace')
     shot(pg, 'g07_fallen')
     pg.close()
 
@@ -176,8 +201,7 @@ with sync_playwright() as p:
     pg.goto('http://127.0.0.1:4185/index.html')
     pg.wait_for_function('window.__ddg !== undefined', timeout=60000)
     pg.tap('#btn-play')
-    pg.wait_for_function("window.__ddg.sim.phase === 'playing'", timeout=20000)
-    pg.wait_for_timeout(800)
+    until(pg, "() => window.__ddg.sim.phase === 'playing'"); drawn(pg, 3)
     i = pg.evaluate(INFO); check(i['glb'], 'mobile: Blender Grandma')
     shot(pg, 'g10_mobile')
     pg.close()
@@ -198,18 +222,18 @@ with sync_playwright() as p:
     A.goto('http://127.0.0.1:4185/index.html?net=local')
     A.wait_for_function('window.__ddg !== undefined', timeout=60000)
     A.click('#btn-online'); A.click('#btn-create')
-    A.wait_for_function("document.getElementById('screen-room').classList.contains('visible')", timeout=10000)
+    A.wait_for_function("document.getElementById('screen-room').classList.contains('visible')", timeout=60000)
     code = A.inner_text('#room-code').strip().lower()
     B.goto(f'http://127.0.0.1:4185/index.html?net=local&room={code}')
-    B.wait_for_function("window.__ddg && window.__ddg.match && window.__ddg.match.slots.length === 2", timeout=20000)
+    B.wait_for_function("window.__ddg && window.__ddg.match && window.__ddg.match.slots.length === 2", timeout=60000)
     B.click('#btn-ready')
-    A.wait_for_function("!document.getElementById('btn-start').disabled", timeout=10000)
+    A.wait_for_function("!document.getElementById('btn-start').disabled", timeout=60000)
     A.click('#btn-start')
-    B.wait_for_function("window.__ddg.match.started", timeout=10000)
-    A.bring_to_front(); A.wait_for_timeout(800)
+    B.wait_for_function("window.__ddg.match.started", timeout=60000)
+    A.bring_to_front(); drawn(A); drawn(B)
     check(A.evaluate(INFO)['glb'] and B.evaluate(INFO)['glb'], 'host and client both draw the Blender Grandma')
     A.evaluate(FORCE); force(A, mood='ANGRY')
-    check(until(B, "() => window.__ddg.renderer.glbGrandma.animator.baseClip === 'Angry'", 10), "client mirrors the host's angry Grandma (mood via snapshots)")
+    check(until(B, "() => window.__ddg.renderer.glbGrandma.animator.baseClip === 'Angry'"), "client mirrors the host's angry Grandma (mood via snapshots)")
     shot(B, 'g11_multiplayer_client')
     ctx.close()
     browser.close()
