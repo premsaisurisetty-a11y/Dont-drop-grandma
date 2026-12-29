@@ -4,6 +4,12 @@ import type { DropCause, DropInfo } from '../sim/DropCause';
 const THING: Record<string, string> = {
   car: 'a car', lorry: 'a lorry', bike: 'a motorbike',
   truck: 'the toy truck', ball: 'a beach ball', lamp: 'the swinging lamp', door: 'the sliding doors',
+  hammer: 'the foam hammer', water: 'the water cannon',
+};
+/** Hazards that need other advice than "go straight after it". */
+const HAZARD_TIP: Record<string, (steady: string) => string> = {
+  hammer: () => 'Watch it come round, then cross right behind it.',
+  water: (steady) => `Cross while the light is off. If it gets you, hold ${steady} to brace.`,
 };
 const SURPRISE: Record<string, string> = { sneeze: 'a sneeze', shift: 'Grandma shifting her weight', reach: 'Grandma reaching for a cookie', doze: 'Grandma dozing off', look: 'Grandma looking round' };
 
@@ -12,6 +18,10 @@ export function obstacleName(name = ''): string {
   const n = name.toLowerCase();
   for (const k of ['sofa', 'shelf', 'counter', 'planter', 'stall', 'basket', 'ramp']) if (n.includes(k)) return k === 'basket' ? 'the baskets' : `the ${k}`;
   if (n.includes('landing')) return 'the ramp';
+  if (n.includes('barrier')) return 'the foam barrier';
+  if (n.includes('hammer')) return 'the hammer machine';
+  if (n.includes('rail')) return 'the side of the belt';
+  if (n.includes('hydrant')) return 'the hydrant';
   if (n.includes('boundary')) return 'the fence';
   if (n.includes('wall') || n.startsWith('part') || n.includes('hall')) return 'a wall';
   return 'something';
@@ -32,10 +42,11 @@ export function describeDrop(d: DropInfo, nameOf: (id: number) => string, localI
   const hit = d.playerId === undefined ? `The chair was hit by ${thing}` : `${who} ${you ? 'were' : 'was'} hit by ${thing}`;
   const C: Record<DropCause, [string, string, string]> = {
     traffic: ['Hit by traffic', `${hit}.`, 'Wait behind the line until the light turns green.'],
-    hazard: [`Hit by ${thing}`, `${hit}.`, 'Watch it swing past, then go straight after it.'],
+    hazard: [`Hit by ${thing}`, `${hit}.`, HAZARD_TIP[d.what ?? '']?.(steady) ?? 'Watch it swing past, then go straight after it.'],
     collision: ['Lost balance after a collision', `The chair bumped into ${obstacleName(d.what)}.`, 'Slow down and leave more room for the poles.'],
     lostGrip: ['Lost grip', `${who} lost ${their} grip on the handle.`, `Walk instead of sprinting; hold ${steady} to get grip back.`],
     letGo: ['Let go of the chair', `${who} let go of the handle.`, 'Keep hold until she is safely down.'],
+    belt: ['Pulled apart by the belts', 'The two belts took the carriers different ways.', 'Keep everyone on the same belt, and walk against it.'],
     tantrum: ['Slipper tantrum', 'Grandma got so cross she shook the chair.', 'Smooth carrying and cookies keep her calm.'],
     surprise: ['Caught by surprise', `It was ${SURPRISE[d.what ?? ''] ?? 'a sudden movement'}.`, `Hold ${steady} as soon as the warning shows.`],
     jump: ['Tipped by a jump', 'The chair tilted as the team jumped.', `Jump straight on, then hold ${steady} to land level.`],

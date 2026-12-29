@@ -19,6 +19,9 @@ at about 64 kbps, peaks at −3 dB, no silence at the start. Budget for the whol
 | 2 | Horns: car, lorry, motorbike | `horn_*` | 2 each | 0.3–0.7 s | Three clearly different pitches |
 | 2 | Vehicle passing by | new | 3 | 1.5 s | Not in the game yet |
 | 2 | Fall: slide whistle, then landing | `fallWhistle`, `smack` | 2 + 3 | 1 s | |
+| 2 | Foam hammer: soft whoomp of a hit, swish as it passes | new | 3 + 3 | 0.4 s | Hits borrow `bonk` today; no swish yet |
+| 2 | Water cannon: pressure building, spray, drip as it stops | new | 2, 1 loop, 2 | 1.4 s, 2 s, 1 s | Borrows `creak`, `release` and `smack` today |
+| 3 | Conveyor belt: motor hum, two beeps before it turns | new | 1 loop, 1 | 3 s, 0.6 s | Borrows `horn_bike` for the beeps; no hum yet |
 | 3 | Footsteps: wood, pavement, grass | new | 4 each | 0.15 s | Not in the game yet |
 | 3 | Cookie crunch | `cookie` | 3 | 0.3 s | |
 | 3 | Wig pop | `pop` | 2 | 0.2 s | |

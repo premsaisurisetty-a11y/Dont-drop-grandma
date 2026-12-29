@@ -1,5 +1,40 @@
 # Performance
 
+## With the Endless machines (28 December 2026)
+
+Same cloud computer without a graphics card, 1280×720, Medium. "Before" is `87307d4`; both were measured one after the other. **On real laptops and phones: NOT TESTED.** Pictures per second here (3–5) mean nothing for players.
+
+| Scene | Draw calls | Triangles | Memory (JavaScript), MB |
+|---|---|---|---|
+| Story: five places | same, market 189 → 195 | same, market 93.6k → 96.4k | same within noise |
+| Endless, early | 189 → 196 | 85.3k → 88.4k | 26 → 29 |
+| Section 5: hammer | 200 → 191 | 84.4k → 90.7k | 30 → 31 |
+| Section 7: belt | 213 → 226 | 98.5k → 101.3k | 29 → 31 |
+| Section 11: water cannon | 217 → 218 | 84.4k → 94.3k | 30 → 31 |
+| Section 35: deep in a run | 222 → 239 | 85.4k → 89.9k | 31 → 33 |
+| Busy crossing, Hard | 247 → 260 | 106.7k → 110.1k | 26 → 29 |
+| Two players, host | 162 → 162 | 63.9k → 58.0k | 21 → 21 |
+
+The market in Story did not change; its small difference is traffic passing at another moment. Endless sections 5 and up hold different obstacles than before, so they compare "what is there now" with "what was there".
+
+| | Before | After |
+|---|---|---|
+| First visit, downloaded | 2,574 kB | 2,751 kB (+177: three models and their code) |
+| Menu usable, slow 4G | 13.4 s | 14.3 s |
+| Playing, slow 4G | 18.0 s | 18.6 s |
+| JavaScript, compressed: `dist` / `dist-poki` / `dist-single` | 337 / 309 / 2,534 kB | 351 / 323 / 2,681 kB |
+| On disk: `dist` / `dist-poki` / `dist-single` | 6.67 / 6.56 / 6.86 MB | 6.87 / 6.76 / 7.12 MB |
+| One step of the simulation | 0.2–0.4 ms | 0.2–0.4 ms |
+| Network, host to each guest | 9.0 KB/s | 9.3–9.6 KB/s in front of a machine |
+
+**After the entertainment pass** (same evening, measured one after the other): first visit 2,751 → 2,756 kB; draw calls and triangles in the four machine sections 191 / 226 / 223 / 240 → 191 / 226 / 227 / 241 and 90.7k / 101.3k / 96.0k / 90.0k → 90.7k / 101.3k / 96.8k / 91.1k; memory within 1 MB; a simulation step 0.2–0.5 ms in both. The new effects draw nothing until something happens: water is one more draw call while it flies, the dizzy stars one, a comic star three. Snapshots are the same size.
+
+**After the toy truck and ball pass** (29 December, no graphics card, high quality, four carriers, six sections with toys): 220–268 → 226–272 draw calls (a section with toys paints its lane in one draw call and its arrows in another), 95–126k → 97–126k triangles, a simulation step 0.1–0.2 → 0.1–0.3 ms (noisy), scripts 1,359 → 1,371 kB before compression, no new files. Lane shapes are freed with the last lane.
+
+- The machines share materials and shapes: barriers, rails and rollers are drawn in one call each, and small parts cast no shadow.
+- Repeated trips past 60 sections of machines leave no shape or texture behind (`tests/e2e/machines.py`; the check was tried with a planted leak and catches it).
+- **If the download has to shrink:** load the three kits after the menu is up. The stand-ins cover the time until they arrive.
+
 ## Where it stands (25 December 2026)
 
 **Frame rates on real laptops and phones: NOT TESTED.** Goals: 60 FPS on a mid-range laptop, 30 on a mid-range phone. They stay goals until somebody fills in `docs/DEVICE_TESTING.md`.

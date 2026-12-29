@@ -119,16 +119,172 @@ export const TUNING = {
     holdForLeader: 3, // leader knocked off a handle: hold on and wait this long
     emergencyReact: [0.25, 0.6], // s before a bot starts steadying in an emergency
     laneDodge: 1.3, // standing in a lane while the leader waits: back off if a vehicle is this close (s)
+    beltLag: 0.5, // s a bot needs to feel that it is on another belt than the leader
+    toyDodge: 1.1, // …where a toy truck or a ball will be within this (s)
+    hammerDodge: 0.9, // standing where a foam hammer comes round within this (s) while the leader waits: back off
+    braceChance: 0.75, // …of bracing before a water jet hits
     grabDelay: 0.35,
     jumpProbe: 0.85,
     mimicJumpLag: 0.08,
     releaseAfterAlone: 0.5,
+    regroup: 0.3, // both at the same end or side: change to the opposite corner after this long (s)
     stabiliseChance: 0.6,
   },
 
   knock: { speed: 5.5, up: 3.5, stun: 0.55, gripLoss: 0.45 },
 
   wig: { impactSpeed: 2.4, lifetime: 18, launch: 3.5, pickup: 0.9, rescueRage: -15, lostRage: 10 },
+
+  /**
+   * Endless machines (src/maps/Machines.ts): foam hammers, conveyor belts, water cannons. Sizes are shared
+   * with the Blender models; speeds are on Normal and scaled by DIFFICULTIES.machines / .belts.
+   */
+  machines: {
+    hammer: {
+      reach: 3.4, // hub to the middle of the head
+      headRadius: 0.5,
+      headHalf: 0.8, // half length of the head, along its swing
+      height: 1, // middle of the head above the ground
+      handleRadius: 0.13,
+      hubRadius: 0.62,
+      hubX: 3.6, // hub this far from the middle of the path
+      omega: 0.9, // rad/s, one head
+      omegaDouble: 0.58,
+      omegaPair: 0.9,
+      swing: { pivotY: 4.3, length: 3.3, amp: 1.2, omega: 0.7 },
+      levelGain: 0.12, // this much faster at full depth
+      nearMiss: 0.8, // m
+    },
+    belt: {
+      speed: 1.9,
+      sideSpeed: 1.6,
+      splitSpeed: 1.6,
+      reversePeriod: 9, // s there and back
+      reverseEase: 0.9, // s to turn round
+      warn: 3, // s of warning before it turns: "3, 2, 1"
+      blend: 7, // 1/s: how quickly feet pick the belt's speed up and lose it
+      chairDrag: 6, // 1/s: a chair standing on the belt rides along…
+      chairDragMax: 5, // …but is never pulled harder than this (m/s²)
+      shear: 0.8, // carriers on belts this much apart (m/s) are being pulled apart
+    },
+    water: {
+      idle: 1.5,
+      pressure: 1.4,
+      spray: 1.3,
+      recovery: 0.6,
+      sweepSpray: 2.1,
+      burst: 0.8,
+      sweepAngle: 0.45, // rad either side
+      hydrantX: 4.3,
+      height: 1.05,
+      reach: 8.2,
+      radius: 0.4,
+      wetAccel: 3.6, // traction on wet ground (dry 10, spilled milk 1.3)
+      wetFor: 2.4, // s after the jet stops
+      wetHalf: 0.95, // half width of the wet strip (m)
+    },
+    /** the generator promises a gap for the whole team at this speed, starting from rest */
+    crossing: { speed: 3.1, start: [0.1, 0.5], margin: 0.15, maxWait: 9 },
+  },
+
+  /**
+   * How hard the Endless machines hit. Nothing here changes where a machine stands or when it moves, so the course and
+   * its safe moments stay the same whatever these say. Evidence: docs/GAME_DESIGN.md ("Impact").
+   * Other sets to compare with are in src/dev/ImpactPresets.ts (development only).
+   */
+  impact: {
+    /** the show that goes with a hit: stars, splashes, stumbles, Grandma's jolt, the extra big words. 0 = none of the new ones */
+    flair: 1,
+    /** everything below that pushes, drains or tips is multiplied by this */
+    scale: { easy: 0.7, normal: 1, hard: 1.25 },
+    /** four people hold a chair far stiller than two: what reaches the chair grows by this for every carrier over two */
+    crew: 0.9,
+    /** degrees of tilt: up to `full` the chair feels all of a push, from `none` on nothing */
+    edge: { full: 20, none: 44 },
+    /** around a machine, the only bot changes corners when you grab a handle on its own side: two on one side can't be held level by anybody */
+    regroup: true,
+    /** after a hard hit or a save, and while she is slipping, machines only push this much, so one mishap can't become three */
+    /** …and while no human has a hand on the poles because a machine knocked them off, the catch window runs at this speed */
+    mercy: { seconds: 1.6, share: 0.4, clock: 0.35 },
+    hammer: {
+      /** a hit's strength, 0..1: how squarely it lands, and (this share of it) how fast it closes in on you */
+      closing: 0.5,
+      light: { speed: 1.4, gripLoss: 0.08, stumble: 0, jolt: 3, slide: 0.14 }, // a wobble
+      medium: { from: 0.25, speed: 4.3, gripLoss: 0.24, stumble: 0.55, jolt: 10, slide: 0.52 }, // shoved aside, still holding on
+      direct: { from: 0.54, speed: 6.2, up: 3.8, stun: 0.6, gripLoss: 0.42, stumble: 0.6, jolt: 10, slide: 0.62 }, // off their feet
+      // (jolt: how hard the blow rocks the chair through the carrier's arms; slide: how far Grandma slips on her seat, 1 = about to fall)
+      again: 2.4, // s before the same hammer counts against the same carrier again: one swing, one hit
+      foam: { stiffness: 6500, maxForce: 1500 }, // what the chair feels: soft, and never more than this (N)
+      chest: 0.6, // …and she gets it at least this far above the poles
+      chairSlip: 0.58,
+    },
+    belt: {
+      dip: 380, // N: a carrier whose feet are pulled back lets their end sag this much per m/s, compared with the others
+      /** a belt also drags at the chair through the carriers' arms: it leans the belt's way and rocks (N·m per m/s) */
+      lurch: 90,
+      lurchSteady: 0.35, // share of it left while somebody steadies
+      tear: 0.55, // carriers on belts that run against each other: Grandma slides this much per second for every m/s above belt.shear…
+      digIn: 0.25, // in an emergency, whoever steadies digs their heels in: the belt carries them only this much
+      tearSteady: 0.4, // …and this share of it while somebody steadies
+    },
+    water: {
+      push: 26, // m/s² on a carrier
+      pushMax: 4.8, // …up to this speed (m/s)
+      gripDrain: 1.1, // per second
+      brace: 0.38, // share of push and drain left while steadying
+      braceChair: 0.3, // …and of the push on Grandma's chair when everybody steadies
+      braceTogether: true, // …half the team steadying gives half of that
+      chairForce: 1950, // N on Grandma and the chair
+      chairHeight: 0.75, // above the poles: she gets it in the chest
+      slip: 2.1, // Grandma slides this much per second on a wet seat (steadying more than halves it)
+      stumble: 0.4, // s of stumbling when the jet catches somebody who wasn't steadying
+    },
+  },
+  /**
+   * The toy truck and the beach balls of Endless (src/sim/ToyForces.ts). Story has its own, which are not touched by this.
+   * Evidence: docs/GAME_DESIGN.md ("Toy truck and beach balls"). The version before is in src/dev/ToyPresets.ts (development only).
+   */
+  toys: {
+    /** hits are single thumps of a limited size; false = moving walls, as they were (development only) */
+    bounded: true,
+    /** lanes, arrows and tips */
+    cues: true,
+    /** bots step back from a toy that is coming, and change corners when they are on your side */
+    helpfulBots: true,
+    /** how fast they go. Endless is wider than the house, so at pace 1 they are twice as fast as in Story */
+    // Chosen so that there is always a moment to walk past from the line on Easy and Normal, and to run past on Hard (tests/unit/toys.test.ts)
+    pace: { truck: { easy: 0.72, normal: 0.85, hard: 1 }, ball: { easy: 0.6, normal: 0.7, hard: 0.88 } },
+    /** everything a hit does is multiplied by this */
+    scale: { easy: 0.7, normal: 1, hard: 1.2 },
+    /** s after a proper hit in which toys only brush past */
+    calm: { easy: 3.6, normal: 3.2, hard: 2.4 },
+    calmShare: 0.4,
+    leastGrip: 0.12, // a shove alone never opens a hand
+    /** four people hold a chair stiller than two: a thump grows by this for every carrier over two (never over maxImpulse) */
+    crew: 1.1,
+    edge: { full: 20, none: 44 }, // degrees of tilt between which a thump fades to nothing
+    height: 0.8, // m above the poles
+    throughArms: 0.6, // share of a thump that reaches the chair through the arms of the carrier who was hit
+    lineGap: 0.55, // the line to wait at, this far in front of the lane (m)
+    // impulse in N·s: chair and Grandma weigh 45 kg, so 90 N·s is 2 m/s. slide: how far she slips on her seat, 1 = about to fall
+    truck: {
+      fullSpeed: 7, // m/s closing speed that counts as a full hit
+      light: { speed: 1.3, up: 0, stun: 0, stumble: 0, gripLoss: 0.06, impulse: 30, slide: 0.12 }, // a wobble
+      medium: { from: 0.32, speed: 3.6, up: 0, stun: 0, stumble: 0.55, gripLoss: 0.2, impulse: 100, slide: 0.45 }, // shoved aside, still holding on
+      direct: { from: 0.66, speed: 5.4, up: 3.4, stun: 0.5, stumble: 0.6, gripLoss: 0.3, impulse: 175, slide: 0.8 }, // off their feet
+      maxImpulse: 420,
+    },
+    ball: {
+      fullSpeed: 9.5,
+      light: { speed: 0.9, up: 0, stun: 0, stumble: 0, gripLoss: 0.04, impulse: 20, slide: 0.08 },
+      medium: { from: 0.35, speed: 2.2, up: 0, stun: 0, stumble: 0.3, gripLoss: 0.12, impulse: 60, slide: 0.3 },
+      direct: { from: 0.7, speed: 3, up: 0, stun: 0, stumble: 0.55, gripLoss: 0.18, impulse: 95, slide: 0.46 }, // light and bouncy: nobody is knocked over
+      maxImpulse: 230,
+    },
+  },
+
+  /** stumbling: still on your feet and holding on, but the legs do half of what you ask */
+  stumble: { speed: 0.55, accel: 0.5 },
 
   /** Visual-only feedback thresholds (never read by the simulation) */
   feedback: {

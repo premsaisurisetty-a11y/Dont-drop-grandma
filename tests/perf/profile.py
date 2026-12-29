@@ -1,5 +1,5 @@
 """
-Performance profile of the real game in a real browser: twelve situations, plus what a first visit downloads.
+Performance profile of the real game in a real browser: thirteen situations, plus what a first visit downloads.
 
     npm run build && npm run report:perf                 table on screen
     python3 tests/perf/profile.py --json out.json        keep the numbers
@@ -149,6 +149,10 @@ with sync_playwright() as p:
     if want('face'):
         pg.evaluate(ENDLESS, {'seed': 4242, 'chunk': 6}); pg.evaluate("() => { const h = window.__ddg.hud; h.__r = h.portraitRect; h.portraitRect = () => null }"); S['face_off'] = measure(pg, '12 face window off')
         pg.evaluate("() => { delete window.__ddg.hud.portraitRect }"); S['face_on'] = measure(pg, '12 face window on')
+    # the same places on the same route with and without the machines (an older build has other obstacles there)
+    if want('machines'):
+        for chunk, what in ((5, 'hammer'), (7, 'belt'), (11, 'water'), (35, 'deep in a run')):
+            pg.evaluate("() => { window.__ddg.sim.setAiCount(1) }"); pg.evaluate(ENDLESS, {'seed': 4242, 'chunk': chunk}); S[f'machines_{chunk}'] = measure(pg, f'13 chunk {chunk}: {what}')
     ctx.close()
     if want('multiplayer'):
         ctx = browser.new_context(viewport={'width': W, 'height': H}); ctx.add_init_script(SAVE); A, B = ctx.new_page(), ctx.new_page()

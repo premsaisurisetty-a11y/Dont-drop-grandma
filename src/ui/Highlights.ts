@@ -34,7 +34,7 @@ export class Highlights {
     });
     ev.on('nearMiss', ({ what }) => {
       this.closeCalls++;
-      const [name, icon, score]: [string, IconName, number] = what === 'lorry' ? ['A lorry', 'lorry', 62] : what === 'bike' ? ['A motorbike', 'bike', 58] : ['A car', 'car', 56];
+      const [name, icon, score]: [string, IconName, number] = what === 'lorry' ? ['A lorry', 'lorry', 62] : what === 'bike' ? ['A motorbike', 'bike', 58] : what === 'hammer' ? ['A giant foam hammer', 'bolt', 60] : ['A car', 'car', 56];
       this.add(icon, `${name} missed you by a whisker${place()}`, score);
     });
     ev.on('wig', ({ state }) => state === 'rescued' && this.add('wig', `Rescued the flying wig${place()}`, 80));
@@ -68,7 +68,7 @@ export class Highlights {
     const stretch = Math.floor(Math.max(this.bestStretch, this.sim.distance - this.stretchFrom));
     if (this.sim.course === 'endless' && stretch >= GOOD_STRETCH) list.push({ icon: 'road', text: `${stretch} m without a single drop`, score: 50 + Math.min(35, stretch / 12) });
     if (this.catches >= 2) list.push({ icon: 'hands', text: `${this.catches} emergency catches in one run`, score: 60 + this.catches * 5 });
-    if (this.closeCalls >= 2) list.push({ icon: 'car', text: `${this.closeCalls} close shaves with traffic`, score: 60 + this.closeCalls * 4 });
+    if (this.closeCalls >= 2) list.push({ icon: 'car', text: `${this.closeCalls} close shaves in one run`, score: 60 + this.closeCalls * 4 });
     return list.sort((a, b) => b.score - a.score)[0] ?? null;
   }
 }

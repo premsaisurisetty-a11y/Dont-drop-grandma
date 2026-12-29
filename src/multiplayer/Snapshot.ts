@@ -30,7 +30,7 @@ export function takeSnapshot(sim: Simulation): Snapshot {
     p: sim.players.map((p) => {
       const t = p.body.translation();
       const v = p.body.linvel();
-      return [r3(t.x), r3(t.y), r3(t.z), r2(v.x), r2(v.y), r2(v.z), r2(p.facing), p.handle ? HANDLES.indexOf(p.handle) : -1, r2(p.grip), p.stun > 0 ? 1 : 0, p.onGround ? 1 : 0];
+      return [r3(t.x), r3(t.y), r3(t.z), r2(v.x), r2(v.y), r2(v.z), r2(p.facing), p.handle ? HANDLES.indexOf(p.handle) : -1, r2(p.grip), p.stun > 0 ? 1 : p.stumble > 0 ? 2 : 0, p.onGround ? 1 : 0];
     }),
     g: [r2(g.slip), r2(g.slipX), r2(g.slipZ), g.emergency ? 1 : 0, r2(g.emergencyTimer), g.fallen ? 1 : 0, MOODS.indexOf(g.mood), r2(g.lineTimer)],
     w: sim.wig.on ? 1 : 0,
@@ -96,11 +96,13 @@ export function applySnapshots(sim: Simulation, a: Snapshot, b: Snapshot): void 
     p.facing = pb[6]!;
     p.handle = pb[7]! >= 0 ? HANDLES[pb[7]!]! : null;
     p.grip = pb[8]!;
-    p.stun = pb[9] ? 0.1 : 0;
+    p.stun = pb[9] === 1 ? 0.1 : 0;
+    p.stumble = pb[9] === 2 ? 0.1 : 0;
     p.onGround = !!pb[10];
   });
   // hazards: pure function of the hazard clock
   sim.moverTime = b.mt;
+  sim.prevMoverTime = a.mt;
   for (const m of sim.movers) {
     const pa = moverPose(m.def, a.mt, sim.trafficScale);
     const pb = moverPose(m.def, b.mt, sim.trafficScale);

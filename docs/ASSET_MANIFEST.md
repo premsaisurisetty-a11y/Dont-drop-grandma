@@ -43,6 +43,7 @@ art/                              Blender sources (not shipped)
     props/        build_cookie.py, cookie.blend, …
     characters/   grandma, carriers (build_carriers.py, carriers.blend, previews/carriers/)
     vehicles/     car, lorry, bike
+    obstacles/    build_hammer.py, build_conveyor.py, build_water_cannon.py, obstacles.blend, previews/
     environment/  build_environment.py, env_*.py (house, street, town, signs kits), environment.blend, previews/
   textures/                       source images (PSD/Krita/PNG)
   reference/                      the team's own sketches and paint-overs only
@@ -313,6 +314,35 @@ the GLBs with it.
   which exports the game's own placements to `layout.json`) → `art/blender/environment/previews/`
   (kit sheets + living room, kitchen/hallway, street, park, market, Bingo Hall, Main Road, Endless).
 
+### Endless machines ✅ (`src/assets/models/obstacles/{hammer,conveyor,water_cannon}.glb`)
+
+Three small kits, our own designs. Nodes are parts, not whole machines: the game puts them together, so
+every variation (double-ended, pair, pendulum, two-way belt, sweeping jet …) comes out of the same three files.
+
+| Kit | Nodes | Triangles | Shipped size | Budget (tested) |
+|---|---|---|---|---|
+| `hammer` | `hammer_base`, `hammer_turret`, `hammer_arm`, `hammer_gantry`, `foam_barrier` | 4,588 | 67 kB | 4,800 / 70 kB |
+| `conveyor` | `belt_surface`, `belt_roller`, `belt_rail`, `belt_sign`, `belt_arrow`, `belt_lamp` | 800 | 40 kB | 1,000 / 45 kB |
+| `water_cannon` | `hydrant_body`, `hydrant_nozzle`, `hydrant_valve`, `hydrant_needle`, `hydrant_lamp`, `water_jet`, `water_splash` | 3,554 | 54 kB | 3,700 / 60 kB |
+
+- **Sizes and pivots:** `MACHINE_NODES` in `src/rendering/MachineVisuals.ts` holds every node's size;
+  `tests/unit/machines.test.ts` compares the GLBs with it and with `TUNING.machines`, which the physics uses.
+  Hammer arm: pivot at the hub, head towards +X, 3.4 m to its middle. Pendulum: pivot 4.3 m up. Nozzle: turns about
+  the hydrant's axis, mouth 0.55 m out. `belt_surface` is 1 × 1 m and is stretched to the belt.
+- **Movement is not baked in.** The files hold no clips: turning, swinging, scrolling, shaking and spraying are
+  worked out from the shared hazard clock each picture, so what you see is where the physics has it, on every player's
+  screen. The `.blend` is posed by the preview script.
+- **Materials:** `DDG_ObstacleAtlas` (swatches), `DDG_ObstacleSticker` (`textures/obstacle_stickers.png`, made by
+  `make_obstacle_textures.py`), `DDG_ObstacleGlow` (lamps), `DDG_BeltRubber` (repeating belt), `DDG_Water`. The game
+  keeps one copy of each across the kits.
+- **Build:** in Blender 5.3, `build_hammer.py`, `build_conveyor.py` and `build_water_cannon.py` each check and export one
+  kit to `export/`; `render_obstacle_previews.py` builds all three side by side into `obstacles.blend` and renders the
+  pictures. Each starts from an empty scene and first saves a copy of unsaved work to `art/blender/_autosave/`. Then
+  `npm run optimize:env` writes the shipped files. gltfpack runs
+  with `-vtf` here: without it every file gets its own texture scale, and the belt no longer repeats.
+- **Fallback:** until a kit has arrived, plain shapes of the same size and place are drawn; the models take over by themselves.
+- Previews: `render_obstacle_previews.py` → `art/blender/obstacles/previews/` (three kits, 13 variations).
+
 ### Props and environment
 | Id | Pivot | Size | Notes |
 |---|---|---|---|
@@ -459,6 +489,7 @@ evidence of how real phones or laptops perform, which has not been measured.
 | Carrying chair | `makeChair()` (fallback) | ✅ `src/assets/models/props/chair.glb` (1,998 tris, 52 KB, 11 named parts, 4 grips with live feedback) |
 | Carriers ×4 | `makePlayer()` (fallback) | ✅ `carrier_0…3.glb` (3,654–3,914 tris, ~51 KB each) + `carrier_anims.glb` (14 shared clips, 122 KB / 11 KB gzipped) |
 | Car / lorry / bike | `makeCar()` / `makeLorry()` / `makeBike()` (fallback) | ✅ `src/assets/models/vehicles/{car,lorry,bike}.glb` (2,728 / 2,950 / 2,402 tris; 45 / 69 / 41 KB) |
+| Foam hammers, conveyor belts, water cannons | stand-ins in `MachineVisuals.ts` (fallback) | ✅ `src/assets/models/obstacles/{hammer,conveyor,water_cannon}.glb` (8,942 tris, 162 KB together) |
 | Toy truck, doors, lamp, beach balls, wig | `Models.ts` | ☐ |
 | Environment: house, street, town (houses, park, market, Bingo Hall), signs | original procedural scenery (fallback) | ✅ `env_house/street/town/signs.glb` (81 props, 18,206 tris, 283 KB / 124 KB gzipped) |
 | Audio | synthesised in `AudioManager` | — |

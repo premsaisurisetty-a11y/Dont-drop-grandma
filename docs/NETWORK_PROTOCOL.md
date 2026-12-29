@@ -1,4 +1,4 @@
-# Network protocol (version 4)
+# Network protocol (version 6)
 
 Host-authoritative peer-to-peer over **Poki Netlib** (WebRTC data channels, `@poki/netlib` 0.0.21).
 The **lobby leader is the host**: it runs the only real `Simulation`. Everyone else mirrors it.
@@ -33,7 +33,7 @@ The **lobby leader is the host**: it runs the only real `Simulation`. Everyone e
 | `TOAST {text}` | host → all | reliable | "Blue Player left — Blue Bot takes over" |
 
 ## Client rendering
-Clients buffer snapshots and render **100 ms in the past**, interpolating between the two snapshots around that time (`MatchManager.updateClient`). Hazards aren't sent: their pose is a pure function of the shared hazard clock (`mt`).
+Clients buffer snapshots and render **100 ms in the past**, interpolating between the two snapshots around that time (`MatchManager.updateClient`). Hazards aren't sent: their pose is a pure function of the shared hazard clock (`mt`). That covers the Endless machines too (below), and the toy truck and balls, whose pace depends on the difficulty since version 6 (a version 5 guest would draw them in the wrong place, so it is refused). Their hits are the event `toy`.
 
 ## Failure handling
 - **Player leaves mid-game:** their slot becomes a bot immediately; the run continues.
@@ -65,6 +65,23 @@ Clients buffer snapshots and render **100 ms in the past**, interpolating betwee
 ## Endless mode fields (added)
 - `LOBBY` / `START` carry `course` (`story` | `endless`); the host chooses it in the lobby.
 - `SNAP` carries `co` (course), `sd` (seed), `ds` (distance), `ro` (run over), `cc` (cookies collected) and `ck` as a **list of collected cookie ids** (it was a bitmask, which couldn't cover streamed cookies). A client whose course or seed differs from the snapshot switches to it, then streams the same chunks locally.
+
+## Endless machines (version 5)
+- **Nothing new is sent to show them.** Hammers, belts and water cannons follow from the seed (`sd`), the chunk number, the difficulty and the hazard clock (`mt`), all of which were in the snapshot already (`src/maps/Machines.ts`). `SNAP` has the same fields as in version 4.
+- **Only the host lets them push.** `MachineForces` never runs on a client; guests see the results as positions and grip in the snapshot.
+- **Three new events**, all through the usual `EVT`: `bonk` (a hammer brushed or shoved somebody) and `walloped` (it ran into the chair), at most once per hammer and target every 2.4 s; `soaked` (a jet has just caught somebody, −1 = Grandma), once per soaking.
+- **`legs` in the player list** (it was `stun`, 0 or 1) can also be 2: stumbling. Same place, same size.
+- **Why the number went up:** from the fifth section on, the same seed now builds a different route. An old and a new game in one room would see different obstacles, so they refuse each other with the usual sentence.
+- **The relay did not change** and need not be deployed again: it passes game messages through without reading them.
+
+Measured with four carriers, host's snapshots over 8 s: without a machine 458 bytes on average (9.0 KB/s to each guest); in front of a hammer 484 (9.5), a pair 481 (9.4), two-way belts 489 (9.6), timed bursts 477 (9.3). The few bytes come from longer numbers, not from new fields.
+
+| Tested in pretend time and between windows on one machine | Result |
+|---|---|
+| Host and guests build identical machines; clock difference under 0.25 s; 2, 3 and 4 players | PASS |
+| A hit on the host is heard and seen by the guests | PASS |
+| The host leaves: the next one carries on with the same machines at the same moment | PASS |
+| Real internet, over PeerJS, the relay or Netlib | NOT TESTED |
 
 ## Bad connections, measured (`npm run report:net`, 25 December 2026)
 

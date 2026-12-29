@@ -3,6 +3,9 @@ import { crossingGap, moverPose } from '../maps/Movers';
 import { CROSSWALK_HALF_WIDTH, ROAD_HALF_WIDTH } from '../maps/Neighborhood';
 import { roadAhead } from '../sim/Danger';
 import type { Simulation } from '../sim/Simulation';
+import { toysClear } from '../maps/Toys';
+import type { Lesson } from './MachineCoach';
+import { MACHINES, beltState, beltTurnsIn, beltVelocity, cannonState, clearToCross, type MachineFamily } from '../maps/Machines';
 
 export interface Hint {
   /** stable id for styling and tests: a tutorial step, or what is wrong */
@@ -10,11 +13,58 @@ export interface Hint {
   html: string;
 }
 
+/** First meetings with a hammer, a belt or a water cannon: what to do, at the moment it matters. */
+function machineTip(sim: Simulation, Q: string, teaches: (family: MachineFamily) => boolean): Hint | null {
+  const z = sim.chairTrack.p.z;
+  const zone = sim.machineForces.zoneAt(z, 2.5);
+  if (!zone) return null;
+  const { family } = MACHINES[zone.kind];
+  const h = (html: string): Hint => ({ id: `machine-${family}`, html });
+  const t = sim.moverTime;
+  // the countdown is a warning, not a lesson: it is there every time
+  const turning = sim.machines.belts.find((b) => b.reverse && b.name.startsWith(zone.name));
+  const beats = turning ? beltTurnsIn(turning, t, sim.beltScale) : 0;
+  if (beats > 0) return h(`It turns round in <b>${Math.ceil(beats)}</b>`);
+  if (!teaches(family)) return null;
+  if (family === 'belt') {
+    const b = sim.machines.belts.find((x) => x.name.startsWith(zone.name))!;
+    const { warn } = beltState(b, t, sim.beltScale);
+    if (warn > 0) return h('Lamp flashing: it is about to <b>turn round</b>!');
+    if (zone.kind === 'beltForward' || (zone.kind === 'beltReverse' && beltVelocity(b, t, sim.beltScale).z < 0)) return h('It carries you along: <b>small steps</b>');
+    if (zone.kind === 'beltSplit') return h('Two belts! Keep everyone on <b>one side</b>');
+    return h('Walk <b>against</b> the belt!');
+  }
+  const inside = z < zone.z0 - 1.4;
+  if (family === 'hammer') {
+    if (inside) return h('<b>Keep going!</b>');
+    return h(clearToCross(sim.machines, t, sim.machineScale, zone.x, z, zone.z1) ? '<b>Now!</b> Right behind the hammer' : 'Wait for the hammer to pass!');
+  }
+  if (sim.machineForces.waterThreat(z, 3, 1.4)) return h(`Brace before the water hits! Hold ${Q}`);
+  if (inside) return h('<b>Keep going!</b>');
+  const does = (phase: string) => sim.machines.cannons.some((c) => c.name.startsWith(zone.name) && cannonState(c, t, sim.machineScale).phase === phase);
+  // a jet may still be running when it is right to set off: say so, or the words contradict the picture
+  if (clearToCross(sim.machines, t, sim.machineScale, zone.x, z, zone.z1)) return h(does('spray') ? '<b>Now!</b> It ends before you get there' : '<b>Now!</b> While the water is off');
+  return h(does('pressure') ? 'Lamp flashing: <b>wait</b>, it is about to spray' : 'Wait for the water to stop');
+}
+
+/** The first toy trucks and beach balls: when to go. */
+function toyTip(sim: Simulation, touch: boolean, teaches: (lesson: Lesson) => boolean): Hint | null {
+  const z = sim.chairTrack.p.z;
+  const zone = sim.toys.cues ? sim.toyForces.zoneAt(z, 2.5) : undefined;
+  if (!zone || !teaches(zone.what)) return null;
+  const h = (html: string): Hint => ({ id: `toy-${zone.what}`, html });
+  if (z < zone.wait - 1.2) return h('<b>Keep going!</b> All the way across');
+  const clear = (speed?: number) => toysClear(sim.movers.map((m) => m.def), sim.moverTime, sim.toyPace, sim.chairTrack.p.x, z, zone.clear, speed);
+  if (clear()) return h(zone.what === 'truck' ? '<b>Now!</b> Right behind the truck' : '<b>Now!</b> Between two rolls');
+  if (clear(T.player.sprintSpeed * 0.9)) return h(`<b>Now!</b> Quick${touch ? '' : ': hold <b>SHIFT</b>'}`);
+  return h(zone.what === 'truck' ? 'Wait at the line for the toy truck to pass' : 'Wait at the line for the balls to cross');
+}
+
 /**
  * The single line at the bottom of the screen: the tutorial's current lesson, otherwise the most
  * urgent problem and what fixes it. Only ever one at a time. Pure (reads sim state, returns text).
  */
-export function currentHint(sim: Simulation, touch: boolean): Hint | null {
+export function currentHint(sim: Simulation, touch: boolean, teaches: (family: Lesson) => boolean = () => true): Hint | null {
   if (sim.phase !== 'playing') return null;
   const me = sim.human;
   const E = touch ? '<b>GRAB</b>' : '<b>E</b>';
@@ -52,7 +102,7 @@ export function currentHint(sim: Simulation, touch: boolean): Hint | null {
         if (z < t.marks.obstacleZ - 1.5) return h('obstacle', '<b>Keep going!</b> All the way across');
         const truck = sim.movers.find((m) => m.def.model === 'truck');
         if (truck) {
-          const p = moverPose(truck.def, sim.moverTime, sim.trafficScale);
+          const p = moverPose(truck.def, sim.moverTime, sim.paceOf(truck.def));
           if (Math.abs(p.p.x) > 1.6 && Math.sign(p.p.x) === Math.sign(p.v.x)) return h('obstacle', '<b>Now!</b> Walk across behind the truck');
         }
         return h('obstacle', 'Toy truck: <b>wait</b> for it to roll past');
@@ -79,6 +129,8 @@ export function currentHint(sim: Simulation, touch: boolean): Hint | null {
     if (crossingGap(road, sim.moverTime, sim.trafficScale) >= T.traffic.crossingSeconds) return h('road', '<b>Gap in traffic</b> · Cross together');
     return h('road', '<b>Traffic</b> · Wait behind the line');
   }
+  const tip = machineTip(sim, Q, teaches) ?? toyTip(sim, touch, teaches);
+  if (tip) return tip;
   const pz = me.body.translation().z;
   if (sim.level.hurdles.some((hz) => Math.abs(pz - (hz + 0.25)) < 2.2)) return h('hurdle', `Baskets! ${J} to jump`);
   if (sim.onSlippery(me.body.translation())) return h('milk', 'Spilled milk: small steps');

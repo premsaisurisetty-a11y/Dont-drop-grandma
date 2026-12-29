@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { GrandmaMood } from '../core/types';
 import type { AssetInstance } from './AssetManager';
+import { turnWorld } from './PlayerAnimator';
 
 /**
  * Drives the Blender Grandma (grandma.glb) from gameplay state.
@@ -61,6 +62,14 @@ export function baseClip(s: GrandmaVisualState): BaseClip {
 }
 
 const FADE = 0.25;
+const _side = new THREE.Vector3();
+const _rootQ = new THREE.Quaternion();
+
+/** A knock or a soaking on top of whatever she is doing. Bones and face only; nothing here is read by the game. */
+interface Reaction {
+  face: Partial<Record<ExpressionKey, number>>;
+  t: number;
+}
 
 /** Bring a faded-out (disabled) action back in. */
 function resume(a: THREE.AnimationAction): void {
@@ -78,10 +87,21 @@ export class GrandmaAnimator {
   private blinkIn = 2.5;
   private morphMeshes: THREE.Mesh[] = [];
   private weights = new Map<ExpressionKey, number>();
+  private bones: Partial<Record<'spine' | 'neck' | 'head' | 'upperarm_L' | 'upperarm_R', THREE.Bone>> = {};
+  private root: THREE.Object3D;
+  /** how far she is thrown about: a spring in the chair's own directions (x = to her right, z = backwards) */
+  private sway = { x: 0, z: 0, vx: 0, vz: 0 };
+  private shiverFor = 0;
+  private clock = 0;
+  private reactions: Reaction[] = [];
+  /** reduced motion: her face still reacts, her body stays calm */
+  still = false;
   /** Names of clips the model provides (for tests and the debug overlay). */
   readonly clips: string[];
 
   constructor(inst: AssetInstance) {
+    this.root = inst.object;
+    for (const n of ['spine', 'neck', 'head', 'upperarm_L', 'upperarm_R'] as const) this.bones[n] = inst.object.getObjectByName(n) as THREE.Bone | undefined;
     this.clips = inst.clips.map((c) => c.name);
     if (inst.mixer) {
       for (const clip of inst.clips) this.actions.set(clip.name, inst.mixer.clipAction(clip));
@@ -99,6 +119,62 @@ export class GrandmaAnimator {
       if (m.isMesh && m.morphTargetDictionary && m.morphTargetInfluences) this.morphMeshes.push(m);
     });
     for (const k of EXPRESSION_KEYS) this.weights.set(k, 0);
+  }
+
+  /** Something hit the chair or whoever carries it: she is thrown the way it pushed (world x, z), arms up. */
+  jolt(x: number, z: number, strength: number): void {
+    const l = Math.hypot(x, z) || 1;
+    _rootQ.copy(this.root.getWorldQuaternion(_rootQ)).invert();
+    _side.set(x / l, 0, z / l).applyQuaternion(_rootQ);
+    this.sway.vx += _side.x * 9 * strength;
+    this.sway.vz += _side.z * 9 * strength;
+    this.reactions = [{ face: { Surprised: 1 }, t: 0.65 }];
+  }
+
+  /** Cold water: a gasp, a shiver, and then she is cross about it. */
+  soak(x: number, z: number, strength: number): void {
+    this.jolt(x, z, 0.55 * strength);
+    this.shiverFor = 1.5;
+    this.reactions = [{ face: { Surprised: 1, Terrified: 0.3 }, t: 0.8 }, { face: { Angry: 1 }, t: 1.3 }];
+  }
+
+  /** How she is being thrown about right now, rad (tests, debugging). */
+  get thrown(): number {
+    return Math.hypot(this.sway.x, this.sway.z);
+  }
+  get shivering(): boolean {
+    return this.shiverFor > 0;
+  }
+
+  /** On top of the clips: whiplash through spine, neck and head, arms flung up, shivers. */
+  private react(dt: number): void {
+    const s = this.sway;
+    this.clock += dt;
+    this.shiverFor = Math.max(0, this.shiverFor - dt);
+    // two small steps: the spring is stiff and pictures can be far apart
+    for (let i = 0, n = Math.max(1, Math.ceil(dt / 0.02)), h = Math.min(dt, 0.25) / n; i < n; i++) {
+      s.vx += (-s.x * 95 - s.vx * 7) * h;
+      s.vz += (-s.z * 95 - s.vz * 7) * h;
+      s.x = Math.max(-0.75, Math.min(0.75, s.x + s.vx * h));
+      s.z = Math.max(-0.75, Math.min(0.75, s.z + s.vz * h));
+    }
+    const shiver = this.shiverFor > 0 ? Math.sin(this.clock * 46) * 0.05 * Math.min(1, this.shiverFor) : 0;
+    const much = this.thrown;
+    if (this.still || (much < 0.003 && !shiver)) return;
+    this.root.updateMatrixWorld(true);
+    const q = this.root.getWorldQuaternion(_rootQ);
+    const lean = (bone: THREE.Bone | undefined, k: number, extra = 0) => {
+      if (!bone) return;
+      // leaning towards +x is a turn about -z, towards +z a turn about +x
+      turnWorld(bone, _side.set(1, 0, 0).applyQuaternion(q), s.z * k);
+      turnWorld(bone, _side.set(0, 0, -1).applyQuaternion(q), s.x * k + extra);
+    };
+    lean(this.bones.spine, 0.55, shiver);
+    lean(this.bones.neck, 0.22);
+    lean(this.bones.head, -0.2, -shiver * 1.6); // her face stays towards you: the little window is where you read it
+    const up = Math.min(1.1, much * 2.2);
+    for (const [b, side] of [[this.bones.upperarm_L, -1], [this.bones.upperarm_R, 1]] as const)
+      if (b && up > 0.03) turnWorld(b, _side.set(0, 0, 1).applyQuaternion(q), side * up);
   }
 
   /** Name of the base clip currently playing (debug/tests). */
@@ -155,7 +231,13 @@ export class GrandmaAnimator {
 
     // ── face: ease shape keys towards the mood's expression ──
     const target = expressionWeights(s);
-    const k = Math.min(1, dt * 9);
+    let k = Math.min(1, dt * 9);
+    const now = this.reactions[0];
+    if (now && !s.fallen && !s.tantrum) {
+      for (const key of EXPRESSION_KEYS) target[key] = now.face[key] ?? 0;
+      k = Math.min(1, dt * 22); // a gasp is quick
+      if ((now.t -= dt) <= 0) this.reactions.shift();
+    }
     for (const key of EXPRESSION_KEYS) {
       const w = this.weights.get(key)! + (target[key] - this.weights.get(key)!) * k;
       this.weights.set(key, w);
@@ -164,6 +246,7 @@ export class GrandmaAnimator {
         if (i !== undefined) m.morphTargetInfluences![i] = w;
       }
     }
+    this.react(dt);
   }
 
   private current(): THREE.AnimationAction | undefined {

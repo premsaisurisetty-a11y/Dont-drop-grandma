@@ -5,6 +5,8 @@ import { trafficThreats } from '../sim/Danger';
 import { TUTORIAL_STEPS } from '../sim/Tutorial';
 import { describeDrop } from './DropText';
 import { currentHint } from './Hints';
+import { MachineCoach } from './MachineCoach';
+import { Cheers, type Rank } from './Cheers';
 import { isDifficulty, type Difficulty } from '../config/difficulty';
 import { ENDLESS_LIVES, chunkAt, nextMilestone } from '../maps/Endless';
 import { ACHIEVEMENTS, formatTime, type Achievement, type ProgressManager } from '../storage/ProgressManager';
@@ -110,12 +112,16 @@ export class HUD {
   /** best Endless distance when this run began (so "new best" can be shown as it happens) */
   bestAtStart = 0;
 
+  /** short tips for the first hammers, belts and water cannons this player meets */
+  private coach!: MachineCoach;
+
   constructor(
     private sim: Simulation,
     private progressStore: ProgressManager,
     actions: HudActions,
     private touch: boolean,
   ) {
+    this.coach = new MachineCoach(progressStore.data.machinesMet, () => progressStore.save());
     hydrateIcons();
     this.dots.innerHTML = TUTORIAL_STEPS.map(() => '<i></i>').join('');
     const on = (id: string, fn: () => void) =>
@@ -177,22 +183,24 @@ export class HUD {
     this.refreshTitleStats();
 
     sim.events.on('team', () => this.rebuildGrips());
-    sim.events.on('checkpoint', ({ index }) => this.showToast(sim.level.checkpoints[index]?.name.toUpperCase() ?? 'CHECKPOINT', 'flag'));
+    this.cheers = new Cheers(sim, (text, ic) => this.putToast(text, ic));
+    const enhanced = () => sim.impact.flair > 0;
+    sim.events.on('checkpoint', ({ index }) => this.showToast(sim.level.checkpoints[index]?.name.toUpperCase() ?? 'CHECKPOINT', 'flag', 'place'));
     sim.events.on('caught', ({ lastSecond, practice }) => {
-      this.showToast(practice ? 'NICE CATCH!' : lastSecond ? 'LAST-SECOND CATCH!' : 'CAUGHT HER!', 'hands');
+      this.showToast(practice ? 'NICE CATCH!' : lastSecond ? 'LAST-SECOND SAVE!' : enhanced() ? 'GRANDMA SAVED!' : 'CAUGHT HER!', 'hands');
       this.caughtTimer = 0.6;
     });
-    sim.events.on('nearMiss', ({ what }) => this.showToast('THAT WAS CLOSE!', VEHICLE_ICON[what] ?? 'car'));
-    sim.events.on('milestone', ({ distance }) => this.showToast(`${distance} m!`, 'party'));
+    sim.events.on('nearMiss', ({ what }) => this.showToast('THAT WAS CLOSE!', VEHICLE_ICON[what] ?? 'car', 'moment'));
+    sim.events.on('milestone', ({ distance }) => this.showToast(`${distance} m!`, 'party', 'trouble'));
     sim.events.on('tutorial', ({ step }) => step === 'done' && this.showToast('YOU’RE READY!', 'party'));
-    sim.events.on('knockback', ({ playerId }) => playerId === sim.localIndex && this.showToast('BONK!'));
-    sim.events.on('cookie', ({ count, total }) => count === total && this.showToast('ALL COOKIES!', 'cookie'));
+    sim.events.on('knockback', ({ playerId }) => playerId === sim.localIndex && (enhanced() ? this.cheers.bonk() : this.showToast('BONK!')));
+    sim.events.on('cookie', ({ count, total }) => count === total && this.showToast('ALL COOKIES!', 'cookie', 'moment'));
     sim.events.on('wig', ({ state }) => {
       if (state === 'off') this.showToast('THE WIG! GO GET IT!', 'wig');
       if (state === 'rescued') this.showToast('WIG RESCUED!', 'wig');
     });
     sim.events.on('release', ({ playerId, reason }) => {
-      if (playerId === sim.localIndex && (reason === 'grip' || reason === 'stretch')) this.showToast('LOST YOUR GRIP!');
+      if (playerId === sim.localIndex && (reason === 'grip' || reason === 'stretch')) this.showToast('LOST YOUR GRIP!', undefined, 'moment');
     });
     sim.events.on('restart', () => (this.keysTimer = KEYS_SHOWN));
     // the statistics come with the event: a guest's own copy of the simulation doesn't count them
@@ -346,13 +354,21 @@ export class HUD {
     if (el && el.offsetParent) el.focus({ preventScroll: true });
   }
 
+  private cheers!: Cheers;
+
+  /** Big words over the game, one at a time: see Cheers for which may interrupt which. */
+  showToast(text: string, ic?: IconName, rank: Rank = 'news'): void {
+    this.cheers.say(text, rank, ic);
+  }
+
   /** `text` can come from another player's game, so it is only ever set as text. */
-  showToast(text: string, ic?: IconName): void {
+  private putToast(text: string, ic?: IconName): void {
     this.toast.innerHTML = ic ? icon(ic) : '';
     const span = document.createElement('span');
     span.textContent = text;
     this.toast.appendChild(span);
     this.toast.classList.add('visible');
+    this.toast.style.top = '';
     this.toastTimer = 1.6;
   }
 
@@ -470,7 +486,9 @@ export class HUD {
     }
 
     // one line at a time: the current lesson, or the most urgent problem and what fixes it
-    const hint = this.current === null ? currentHint(sim, this.touch) : null;
+    const hint = this.current === null ? currentHint(sim, this.touch, (f) => this.coach.teaches(f)) : null;
+    this.coach.update(sim);
+    this.cheers.update(dt);
     const msg = hint?.html ?? '';
     if (this.promptHtml !== msg) this.prompt.innerHTML = this.promptHtml = msg;
     if (this.prompt.dataset.lesson !== (hint?.id ?? '')) this.prompt.dataset.lesson = hint?.id ?? '';
@@ -512,6 +530,13 @@ export class HUD {
       const x = Math.max(half, Math.min(window.innerWidth - half, speechPos.x));
       const y = Math.max(this.topEl.offsetTop + this.topEl.offsetHeight + this.speech.offsetHeight + 8, speechPos.y - 40);
       this.speech.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+      // "BONK!" and what Grandma says about it come together: the big word makes room, just above the tip
+      if (this.toastTimer > 0 && !this.toast.style.top) {
+        const t = this.toast;
+        const over = Math.abs(x - window.innerWidth / 2) < half + t.offsetWidth / 2 && t.offsetTop < y + 14 && t.offsetTop + t.offsetHeight > y - this.speech.offsetHeight;
+        const floor = this.prompt.offsetTop > 0 ? this.prompt.offsetTop : window.innerHeight * 0.8;
+        if (over) t.style.top = `${floor - t.offsetHeight - 10}px`;
+      }
     }
 
     this.toastTimer -= dt;

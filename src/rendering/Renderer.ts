@@ -17,6 +17,8 @@ import { PaintCache, VehicleAnimator, isVehicle, makeContactShadow, vehiclePaint
 import { createAssetManager } from './assets';
 import { SceneryKit, batchStats, buildBatch } from './Scenery';
 import { Atmosphere } from './Atmosphere';
+import { MachineVisuals } from './MachineVisuals';
+import { ToyVisuals } from './ToyVisuals';
 import { DOOR_FRAMES, chunkScenery, storyScenery, storySection, type Placement } from '../maps/Scenery';
 import { makeBall, makeBike, makeLorry, makeCar, makeChair, makeDoor, makeGrandma, makeLamp, makeLooseWig, makePlayer, makeTruck, type GrandmaModel, type PlayerModel } from './Models';
 import { NEIGHBORHOOD, ROAD_HALF_WIDTH, CROSSWALK_HALF_WIDTH } from '../maps/Neighborhood';
@@ -65,6 +67,7 @@ interface MoverVisual {
   anim?: VehicleAnimator | null;
   paint?: number;
 }
+const _dizzy = [0, 1, 2, 3].map(() => new THREE.Vector3());
 const carrierScratch: CarrierVisualState = { speed: 0, vy: 0, onGround: true, carrying: false, stunned: false, brace: false };
 const gripScratch: GripTarget = { point: new THREE.Vector3(), pole: new THREE.Vector3(), up: new THREE.Vector3() };
 const wrist = new THREE.Vector3();
@@ -143,6 +146,9 @@ export class Renderer {
   private chunkGroups = new Map<number, THREE.Group>();
   /** Environment kits (Blender, instanced). Drawn once every kit has loaded; procedural scenery before that. */
   readonly kit: SceneryKit;
+  /** hammers, belts and water cannons of the loaded Endless chunks */
+  readonly machines: MachineVisuals;
+  readonly toys = new ToyVisuals();
   /** whether the current course was built with the kits */
   private kitScenery = false;
   /** scenery batches / Endless chunks hidden when wholly beyond the fog (cheap distance culling) */
@@ -200,6 +206,7 @@ export class Renderer {
     readonly assets: AssetManager = createAssetManager(),
   ) {
     this.kit = new SceneryKit(assets);
+    this.machines = new MachineVisuals(assets);
     this.stage = new MenuStage(assets);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75)); // until applySettings()
@@ -272,10 +279,55 @@ export class Renderer {
       fx.impact(c.x, Math.max(0.25, c.y - 0.55), c.z, force);
       this.shake(0.25 + 0.45 * force);
     });
+    const flair = () => this.sim.impact.flair;
+    /** Grandma feels what happens to the people under her: thrown towards the far side of whoever was hit */
+    const throwGrandma = (from: { x: number; z: number } | null, strength: number) => {
+      const c = chair();
+      const [x, z] = from ? [c.x - from.x, c.z - from.z] : [this.sim.chair.linvel().x || 1, this.sim.chair.linvel().z];
+      this.glbGrandma?.animator.jolt(x, z, strength * flair());
+      if (strength > 0.7) this.wigHop = 0.16 * Math.min(1.6, strength * flair());
+    };
     ev.on('knockback', ({ playerId }) => {
       const m = this.players[this.sim.players.findIndex((p) => p.id === playerId)];
-      if (m) fx.impact(m.root.position.x, m.root.position.y + 0.2, m.root.position.z, 0.7);
+      if (m) {
+        const at = m.root.position;
+        fx.impact(at.x, at.y + 0.2, at.z, 0.7);
+        if (flair()) {
+          fx.pow(at.x, at.y + 0.75, at.z, 1 * flair());
+          throwGrandma(at, 1);
+        }
+      }
       if (playerId === this.sim.localIndex) this.shake(0.7);
+    });
+    ev.on('bonk', ({ playerId, hard }) => {
+      const m = this.players[this.sim.players.findIndex((p) => p.id === playerId)];
+      if (m) {
+        const at = m.root.position;
+        fx.impact(at.x, at.y + 0.3, at.z, 0.35);
+        if (flair()) {
+          if (hard) fx.pow(at.x, at.y + 0.7, at.z, 0.45 * flair());
+          throwGrandma(at, hard ? 0.7 : 0.35);
+        }
+      }
+      if (playerId === this.sim.localIndex) this.shake(0.35);
+    });
+    ev.on('walloped', () => {
+      const h = this.grandmaHeadWorld;
+      fx.pow(h.x, h.y - 0.35, h.z, 0.35 * flair());
+      throwGrandma(null, 1.1);
+    });
+    ev.on('toy', ({ name, power }) => this.toys.leap(name, power, this.still));
+    ev.on('soaked', ({ playerId }) => {
+      if (!flair()) return;
+      const i = this.sim.players.findIndex((p) => p.id === playerId);
+      const at = playerId < 0 ? this.grandmaHeadWorld : this.players[i]?.root.position;
+      if (!at) return;
+      const jet = this.machines.jetAt(this.sim, at);
+      const [dx, dz] = jet ? [jet.x, jet.z] : [1, 0];
+      fx.soak(at.x, at.y + (playerId < 0 ? -0.25 : 0.2), at.z, dx, dz, (playerId < 0 ? 1.1 : 0.9) * flair());
+      if (playerId < 0) this.glbGrandma?.animator.soak(dx, dz, flair());
+      this.wetFor[playerId < 0 ? 4 : i] = 3;
+      if (playerId === this.sim.localIndex) this.shake(0.3);
     });
     ev.on('slipperHit', ({ playerId }) => {
       const m = this.players[this.sim.players.findIndex((p) => p.id === playerId)];
@@ -292,6 +344,7 @@ export class Renderer {
     ev.on('milestone', () => this.celebrate(26));
     ev.on('won', () => this.celebrate(70));
     ev.on('course', () => fx.clear());
+    ev.on('restart', () => this.toys.calmDown());
   }
 
   /** Confetti either side of the team (checkpoints, milestones, a new best, the finish). */
@@ -717,6 +770,8 @@ export class Renderer {
 
   /** (Re)build the meshes of the current course. Endless chunks are added by syncCourse(). */
   private buildCourse(): void {
+    this.machines.clear();
+    this.toys.clear();
     for (const child of [...this.levelRoot.children]) {
       this.levelRoot.remove(child);
       disposeTree(child);
@@ -768,12 +823,14 @@ export class Renderer {
   /** Rebuild after a course switch; add/remove endless chunk meshes as the sim streams them. */
   private syncCourse(): void {
     const sim = this.sim;
-    if (this.builtVersion !== sim.levelVersion || (!this.kitScenery && this.kit.ready)) this.buildCourse();
+    if (this.builtVersion !== sim.levelVersion || (!this.kitScenery && this.kit.ready) || this.machines.stale) this.buildCourse();
     if (sim.course !== 'endless') return;
     for (const [idx, chunk] of sim.chunks) if (!this.chunkGroups.has(idx)) this.buildChunk(chunk);
     for (const [idx, group] of this.chunkGroups)
       if (!sim.chunks.has(idx)) {
         this.levelRoot.remove(group);
+        this.machines.release(idx);
+        this.toys.release(idx);
         disposeTree(group);
         this.chunkGroups.delete(idx);
         this.cullables = this.cullables.filter((o) => o !== group);
@@ -787,11 +844,15 @@ export class Renderer {
     g.userData = { z0: c.z0, z1: c.z1 };
     const plan = this.kitScenery ? chunkScenery(this.sim.seed, c) : null;
     for (const b of c.boxes) {
-      if (b.kind === 'boundary' || plan?.replaces.has(b.name)) continue;
+      if (b.kind === 'boundary' || b.kind === 'machine' || b.kind === 'barrier' || plan?.replaces.has(b.name)) continue; // machines draw themselves
       g.add(this.buildBox(b));
     }
     if (c.roads.length) this.buildNeighborhood(g, c.roads, false);
     if (plan) g.add(buildBatch(this.kit, plan.placements, `chunk ${c.index} scenery`));
+    const machines = this.machines.build(c);
+    if (machines) g.add(machines);
+    const toys = this.toys.build(c);
+    if (toys) g.add(toys);
     // scenery outside the fences
     const bark = new THREE.MeshStandardMaterial({ color: 0x87684b });
     const leaves = new THREE.MeshStandardMaterial({ color: c.theme.name === 'Seaside Walk' ? 0x5aa37f : 0x4e9466 });
@@ -952,6 +1013,10 @@ export class Renderer {
         this.movers.set(m, r);
       }
       lerpTrack(m.track, alpha, _p, _q);
+      if (m.def.toy && sim.toys.bounded) {
+        this.toys.place(r.obj, m.def, _p, m.v.x, this.frameDt, this.still);
+        return;
+      }
       r.obj.position.copy(_p);
       r.obj.quaternion.copy(_q);
       if (r.vehicle) {
@@ -1070,6 +1135,9 @@ export class Renderer {
     this.sun.position.set(chairP.x + 6, 14, chairP.z + 6);
     this.sun.target.position.set(chairP.x, 0, chairP.z);
     this.cues.update(dt, sim, this.chair, this.camera);
+    this.machines.update(sim.prevMoverTime + (sim.moverTime - sim.prevMoverTime) * alpha, dt, sim, this.effects, this.still);
+    this.toys.update(sim.prevMoverTime + (sim.moverTime - sim.prevMoverTime) * alpha, sim);
+    this.aftermath(dt);
     this.effects.update(dt);
     this.renderer.info.reset();
     this.renderer.render(this.scene, this.camera);
@@ -1151,6 +1219,27 @@ export class Renderer {
     });
   }
 
+  /** Drops off whoever has just been soaked (0–3 the carriers, 4 Grandma), and stars round dizzy heads. */
+  private aftermath(dt: number): void {
+    this.dripIn -= dt;
+    const drip = this.dripIn <= 0;
+    if (drip) this.dripIn = 0.09;
+    this.dizzyHeads.length = 0;
+    for (let i = 0; i < 5; i++) {
+      const left = (this.wetFor[i] = Math.max(0, (this.wetFor[i] ?? 0) - dt));
+      const at = i === 4 ? this.grandmaHeadWorld : this.players[i]?.root.position;
+      if (drip && left > 0 && at && Math.random() < 0.3 + left / 3) this.effects.drip(at.x, at.y + (i === 4 ? -0.1 : 0.5), at.z);
+      const p = this.sim.players[i];
+      if (p && at && this.sim.impact.flair > 0 && (p.stun > 0 || p.stumble > 0)) this.dizzyHeads.push(_dizzy[i]!.set(at.x, at.y + 1.02, at.z));
+    }
+    this.effects.setDizzy(this.sim.phase === 'playing' ? this.dizzyHeads : [], dt);
+    this.effects.face(this.camera.quaternion);
+  }
+  private wetFor: number[] = [0, 0, 0, 0, 0];
+  private dripIn = 0;
+  private wigHop = 0;
+  private dizzyHeads: THREE.Vector3[] = [];
+
   /** Dust behind running feet, and a drop of sweat when a grip is going. */
   private exertion(p: SimPlayer, index: number, at: THREE.Vector3): void {
     const v = p.body.linvel();
@@ -1164,9 +1253,13 @@ export class Renderer {
     let wait = (this.sweatIn[index] ?? 0) - this.frameDt;
     if (wait <= 0) {
       wait = 0.28;
-      if (p.handle && p.grip < 0.45) this.effects.sweat(at.x, at.y + 0.85, at.z, Math.random() < 0.5 ? -1 : 1);
+      if (p.handle && (p.grip < 0.45 || this.struggling(p))) this.effects.sweat(at.x, at.y + 0.85, at.z, Math.random() < 0.5 ? -1 : 1);
     }
     this.sweatIn[index] = wait;
+  }
+
+  private struggling(p: SimPlayer): boolean {
+    return this.sim.impact.flair > 0 && !!p.handle && (this.carrierState(p, carrierScratch).effort ?? 0) > 0.6;
   }
 
   /** Swap in this slot's Blender carrier once its GLB and the shared clips have loaded. */
@@ -1204,11 +1297,21 @@ export class Renderer {
   private carrierState(p: SimPlayer, out: CarrierVisualState): CarrierVisualState {
     const v = p.body.linvel();
     out.speed = Math.hypot(v.x, v.z);
+    out.stumbling = p.stumble > 0;
+    out.effort = 0;
+    // on a belt the feet have to keep up with the belt, not with the ground: running to stay where you are
+    const belt = p.onGround ? this.sim.machineForces.beltAt(p.track.p) : null;
+    if (belt && this.sim.impact.flair > 0) {
+      const [rx, rz] = [v.x - belt.x, v.z - belt.z];
+      out.speed = Math.hypot(rx, rz);
+      const b = Math.hypot(belt.x, belt.z);
+      if (b > 0.3 && out.speed > 0.6) out.effort = Math.max(0, Math.min(1, -(rx * belt.x + rz * belt.z) / (b * out.speed))) * Math.min(1, b / 1.2);
+    }
     out.vy = v.y;
     out.onGround = p.onGround;
     out.carrying = p.handle !== null;
     out.stunned = p.stun > 0;
-    out.brace = out.carrying && (this.sim.grandma.emergency || this.sim.tiltDeg > 22);
+    out.brace = out.carrying && (this.sim.grandma.emergency || this.sim.tiltDeg > 22 || (this.sim.impact.flair > 0 && !!this.machines.jetAt(this.sim, p.track.p)));
     return out;
   }
 
@@ -1225,6 +1328,7 @@ export class Renderer {
       gripScratch.up.set(0, 1, 0).applyQuaternion(_q2);
       grip = gripScratch;
     }
+    animator.calm = this.still;
     animator.update(this.frameDt, state, grip);
   }
 
@@ -1318,14 +1422,16 @@ export class Renderer {
   private animateGlbGrandma(dt: number): void {
     const G = this.glbGrandma!;
     const state = this.grandmaVisualState();
+    G.animator.still = this.still;
     G.animator.update(dt, state);
+    this.wigHop = Math.max(0, this.wigHop - dt * 0.45);
     if (G.slipper) G.slipper.visible = state.tantrum;
     const zzz = this.grandma.zzz;
     zzz.visible = state.mood === 'SLEEPING' || state.surprise === 'doze';
     if (zzz.visible) zzz.position.y = 1.35 + ((this.t * 0.5) % 0.4);
     // wig pops up on big jumps/falls (no clip touches the wig_root bone)
     if (G.wigRoot) {
-      const lift = this.sim.grandma.fallen ? 0.25 : Math.max(0, this.sim.chair.linvel().y - 2) * 0.05;
+      const lift = this.sim.grandma.fallen ? 0.25 : Math.max(this.still ? 0 : this.wigHop, (this.sim.chair.linvel().y - 2) * 0.05, 0);
       const k = Math.min(1, dt * 10);
       const cur = G.wigRoot.position.y - G.wigRest.y;
       G.wigRoot.position.y = G.wigRest.y + cur + (lift - cur) * k;
@@ -1416,7 +1522,7 @@ export class Renderer {
       this.blockerKey = key;
       const boxes = [...sim.level.boxes, ...[...sim.chunks.values()].flatMap((c) => c.boxes)];
       this.blockers = boxes
-        .filter((b) => b.collide !== false && b.kind !== 'boundary' && b.pos[1] + b.half[1] > 1.1)
+        .filter((b) => b.collide !== false && b.kind !== 'boundary' && b.kind !== 'machine' && b.pos[1] + b.half[1] > 1.1)
         .map((b) => ({ c: { x: b.pos[0], y: b.pos[1], z: b.pos[2] }, h: { x: b.half[0], y: b.half[1], z: b.half[2] } }));
       if (sim.course === 'story') for (const f of DOOR_FRAMES) this.blockers.push({ c: { x: 0, y: 2.75, z: f.z }, h: { x: f.gap + 0.3, y: 0.25, z: 0.25 } });
     }

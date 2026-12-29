@@ -56,8 +56,12 @@ export interface CarrierVisualState {
   onGround: boolean;
   carrying: boolean;
   stunned: boolean;
-  /** brace for a fall: emergency or a strong tilt while carrying */
+  /** brace for a fall: emergency or a strong tilt while carrying; or a jet of water in the face */
   brace: boolean;
+  /** shoved: still up, but the legs are all over the place */
+  stumbling?: boolean;
+  /** 0..1 how hard they are working against a conveyor belt */
+  effort?: number;
 }
 
 export interface SpeedLimits {
@@ -158,7 +162,7 @@ function aimBone(bone: THREE.Bone, from: THREE.Vector3, to: THREE.Vector3, targe
 }
 
 /** Rotate a bone by `angle` about a world-space axis (keeps the rest of its pose). */
-function turnWorld(bone: THREE.Bone, axis: THREE.Vector3, angle: number): void {
+export function turnWorld(bone: THREE.Bone, axis: THREE.Vector3, angle: number): void {
   _q.setFromAxisAngle(axis, angle);
   bone.getWorldQuaternion(_qw);
   _qw.premultiply(_q);
@@ -194,6 +198,10 @@ export class PlayerAnimator {
   private ponySwing = 0;
   private ponyVel = 0;
   private t = 0;
+  private effort = 0;
+  private wobble = 0;
+  /** reduced motion: they lean, but don't sway */
+  calm = false;
   private ownedMaterials: THREE.Material[] = [];
   /** last IK error (m) per hand, for tests/debug */
   readonly handError: [number, number] = [0, 0];
@@ -326,7 +334,8 @@ export class PlayerAnimator {
       } else if (!s.stunned && p.stunned && this.fellOver) {
         this.trigger('Recover');
         this.fellOver = false;
-      } else if (s.carrying && !p.carrying) this.trigger('Grab');
+      } else if (s.stumbling && !p.stumbling && !s.stunned && this.oneShot?.clip !== 'Recover') this.trigger('Stumble');
+      else if (s.carrying && !p.carrying) this.trigger('Grab');
       else if (!s.carrying && p.carrying && this.oneShot?.clip !== 'Stumble') this.trigger('Release');
       else if (s.onGround && !p.onGround && this.airTime > 0.2 && !s.stunned) this.trigger('Land');
     }
@@ -377,6 +386,8 @@ export class PlayerAnimator {
       this.ponytail.rotateX(this.ponySwing);
     }
 
+    this.struggle(s, dt);
+
     // ── hands on the handle ──
     const want = s.carrying && grip && !s.stunned ? 1 : 0;
     this.ik += (want - this.ik) * Math.min(1, dt / (want ? 0.12 : 0.18));
@@ -394,6 +405,19 @@ export class PlayerAnimator {
       return;
     }
     this.solveHands(grip, dt);
+  }
+
+  /** Leaning into it and heaving against a belt; swaying about while stumbling. Before the hands, so they stay on the pole. */
+  private struggle(s: CarrierVisualState, dt: number): void {
+    this.effort += ((s.effort ?? 0) - this.effort) * Math.min(1, dt * 6);
+    this.wobble += ((s.stumbling ? 1 : 0) - this.wobble) * Math.min(1, dt * (s.stumbling ? 14 : 4));
+    if (!this.spine || (this.effort < 0.02 && this.wobble < 0.02)) return;
+    this.root.updateMatrixWorld(true);
+    this.root.getWorldQuaternion(_q2);
+    // forward is -Z, so bending forward turns about -X
+    const heave = this.effort * (0.3 + (this.calm ? 0 : 0.09 * Math.sin(this.t * 11)));
+    turnWorld(this.spine, _right.set(-1, 0, 0).applyQuaternion(_q2), heave);
+    if (!this.calm) turnWorld(this.spine, _right.set(0, 0, 1).applyQuaternion(_q2), this.wobble * 0.3 * Math.sin(this.t * 9) + this.effort * 0.07 * Math.sin(this.t * 5.5));
   }
 
   /** Drop the model by `squat` metres and bend the knees so the feet stay where they were. */

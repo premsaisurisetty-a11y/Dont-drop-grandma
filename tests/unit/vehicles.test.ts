@@ -22,7 +22,7 @@ import type { MoverDef } from '../../src/maps/GrandmaHouse';
 /** Every traffic definition the game can produce: story roads + a long stretch of endless chunks. */
 function allTraffic(): MoverDef[] {
   const out: MoverDef[] = NEIGHBORHOOD_ROADS.flatMap((r) => r.cars);
-  for (const seed of [1, 42, 9001])
+  for (const seed of [1, 42, 9001, 77, 1234])
     for (let i = 0; i < 160; i++) out.push(...generateChunk(seed, i).movers.filter((m) => (VEHICLE_MODELS as readonly string[]).includes(m.model)));
   return out;
 }

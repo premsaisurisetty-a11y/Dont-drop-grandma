@@ -98,6 +98,42 @@ The simulation blames each bit of sliding on whatever was upsetting the chair at
 hazard, collision, lost grip, let go, tantrum, surprise, jump, sprint, or simply tilted too far. If the catch window ran out, the screen says so first
 and then how it began. The host decides; guests get the same reason in the event and the snapshot.
 
+## Machines on the Endless road (as built, 28 December 2026)
+
+Foam hammers, conveyor belts and water cannons, in Endless only. Story is unchanged. All three are our own designs, built in Blender (`docs/ASSET_MANIFEST.md`).
+
+| From | Machines |
+|---|---|
+| 0–100 m | none: the first four sections are exactly as before |
+| 100 m | single hammer; belts running backwards and forwards |
+| 250 m | single water jet; sideways belt |
+| 500 m | double-ended hammer, pendulum; jets from left and right |
+| 750 m | alternating pair of hammers; belts running two ways at once, belts that turn round; sweeping jet, timed bursts |
+| 1,000 m | nine tested combinations, for example pendulum + hurdle, jet + ramp, backward belt + hurdle |
+
+**What they do.** Nobody is ever dropped just for touching a machine: machines push, and the ordinary balance and grip rules decide.
+- **Hammers.** Three kinds of hit: a brush rocks the chair; a shove pushes you aside and makes you stumble for half a second, still holding on; a square hit takes you off your feet for 0.6 s. Walking away from the head softens it. One swing counts once per person. Stripes on the ground show exactly where the head goes, and which way.
+- **Belts** are added to where your feet want to go. Walking against them works, and stepping off ends it. A belt leans the chair its way and rocks it. Carriers on two belts that run against each other are pulled apart: Grandma slides to the edge within about two seconds, and one side of the belt is the way out. A belt that turns round counts 3, 2, 1 at its far corners and in the tip, every time.
+- **Water** goes idle → pressure (1.4 s: lamp, shaking hose, dashes on the ground) → spray → recovery. It pushes, drains grip, makes the seat slippery and leaves the ground wet for 2.4 s. Whoever isn't steadying stumbles. STEADY leaves 38% of push and drain; what reaches the chair falls to 30% when everybody steadies, so your own Q counts even when a bot is already bracing.
+
+**Fairness rules**, all kept by tests:
+- Every machine has a moment when a whole team can cross from a standing start without being touched, and it comes round within 9 s, on every difficulty.
+- Never on a checkpoint, a road or a finish; the first moving part is at least 5 m past the checkpoint line.
+- Two sections with machines never follow each other. After a combination comes a section with one simple obstacle.
+- Barriers close the sides, so there is no way round a machine.
+- Everything follows from the seed and the shared clock; there is no chance in it once a run has begun.
+- A machine can bring Grandma to the edge but never throws her straight out: its push fades between 20° and 44° of tilt, so there is always the catch.
+- One mishap doesn't become three: for 1.6 s after a hard hit or a save, and while she is slipping, machines push 40%.
+- When a machine has knocked every human off the poles, the catch window almost stands still until one of them is back.
+- Around a machine, the only bot changes corners when you grab a handle on its side: two on one side can't be levelled by anybody.
+
+**Tips** (one line, the first two times you meet each family): "Wait for the hammer to pass!", "Now! Right behind the hammer", "Walk against the belt!" (or "It carries you along: small steps"), "Brace before the water hits! Hold Q" (on a phone: STEADY).
+
+**Trying one:** `npm run dev`, then `http://localhost:5173/?obstacle` for a panel with every variation, or `?obstacle=jetSweep`, `?obstacle=hammerSwing+jet`. `?obstacle=course` is a fixed course with all 13. The keys 1, 2, 3 (or A, B, C in the panel) switch the impact and start the same course again from the same moment; `&impact=chaos` starts with C. Add `&autopilot` to watch. None of it is in any public build (`tests/e2e/machines.py` checks all three).
+
+### Big words
+One at a time, 1.6 s, never while she is slipping (`src/ui/Cheers.ts`). News (a save) beats trouble (BONK!, NOT AGAIN!), then a moment (THAT WAS CLOSE!, WHO'S DRIVING?), then a place (checkpoint). Praise (PERFECT TIMING!, WHAT A TEAM!) only fills a silence of 2.5 s and doesn't come back for 22 s.
+
 ## Feel and difficulty: values and evidence
 
 All measurements are **simulated players** (`npm run report:feel`), useful for comparing settings, not proof of fun. Human results go in `docs/PLAYTEST.md`.
@@ -127,6 +163,8 @@ Bots also "daydream" now and then (an extra 0.14 s for about a second) so they s
 | Grip drain | 1 → **0.75** | 1 (same) | 1 → **1.25** |
 | Sliding speed | 1 → **0.75** | 1 → **1.35** | 1 → **1.6** |
 | Surprise strength | 1 → **0.7** | 1 → **1.1** | 1 → **1.25** |
+| Hammers and jets, pace (new) | 0.75 | 1 | 1.22 |
+| Belts, speed (new) | 0.75 | 1 | 1.2 |
 | Thrown out at | 60° → **72°** | 60° (same) | 60° → **55°** |
 
 Reason: the modes hardly differed. Drops per 100 m of Endless, 40 runs each (small samples: read the order, not the second decimal):
@@ -175,6 +213,183 @@ A browser test that only holds W could not reach 100 m on 3 of routes 1 to 40 (s
 | Weaves walked with full key presses only, 6 decisions a second, 0.2 s late | 93% passed within three lives |
 
 These are simulated walkers, not human playtests. The tightest spot is the turn between stall and planter: 4.5 m long for a team 3.8 m long, so players need to slow down there. Watch it in the first playtests.
+
+### Machines: values and evidence (28 December 2026)
+
+All numbers are in `TUNING.machines`. **Simulated players, not people**: nobody has played these obstacles yet.
+
+**Openings** (`npm run report:machines`, geometry only). Share of moments at which a walking team may set off, and the longest wait:
+
+| Machine | Easy, first met | Normal, first met | Normal, deep in a run | Hard, deep in a run |
+|---|---|---|---|---|
+| Single hammer | 55%, 5.7 s | 47%, 5.1 s | 43%, 4.9 s | 31%, 4.6 s |
+| Double-ended hammer | 44%, 4.1 s | 41%, 3.2 s | 40%, 3.0 s | 37%, 2.5 s |
+| Alternating pair | 63%, 3.5 s | 61%, 2.8 s | 55%, 2.8 s | 36%, 3.3 s |
+| Pendulum | 39%, 3.7 s | 28%, 3.3 s | 23%, 3.1 s | 13%, 2.9 s |
+| Single jet | 43%, 3.7 s | 33%, 3.2 s | 33%, 3.2 s | 25%, 3.0 s |
+| Left and right | 35%, 4.2 s | 32%, 3.3 s | 32%, 3.3 s | 18%, 3.3 s |
+| Sweeping jet | 55%, 3.8 s | 51%, 3.1 s | 51%, 3.1 s | 47%, 2.7 s |
+| Timed bursts | 45%, 3.6 s | 42%, 2.8 s | 42%, 2.8 s | 26%, 3.0 s |
+
+**Crossing them with physics** (`tests/integration/machines.test.ts`). All 13 variations and 9 combinations, three difficulties, one and three bots, four seeds each: every one crossed at the first try without a touch.
+
+**What a careless player pays.** A walker who never waits and never steadies, 40 tries each, next to the hazards that were already there:
+
+| | Drops, Normal, 1 bot | Normal, 3 bots | Hard, 1 bot | Hard, 3 bots |
+|---|---|---|---|---|
+| Beach balls (old) | 19 | 8 | 23 | 14 |
+| Toy truck (old) | 10 | 5 | 12 | 8 |
+| Lamp (old) | 4 | 0 | 5 | 1 |
+| Pendulum | 2 | 0 | 5 | 0 |
+| Alternating pair | 3 | 0 | 4 | 0 |
+| Sweeping jet | 1 | 0 | 4 | 0 |
+| Single, double hammer | 0 | 0 | 2 | 0 |
+| Other jets, all belts | 0 | 0 | 0 | 0 |
+
+So the machines are **milder than the old hazards**, on purpose for a first version. They cost grip, time and emergencies more than lives. Belts alone never cost a life in this test; they matter with something else. Bigger teams shrug most of it off. Whether that is funny or merely harmless is a question for the first playtest. The knobs: `hammer.foam.maxForce`, `hammer.knock`, `water.chairForce`, `belt.dip`.
+
+| Value | First try → now | Why |
+|---|---|---|
+| `hammer.foam.maxForce` | 520 → 950 N | a hit on the chair could hardly be felt |
+| `hammer.swing.omega` | 0.78 → 0.7 | the opening was too short on Hard |
+| `water.push`, `chairForce` | 9 → 16 m/s², 170 → 820 N | the jet looked strong and did nothing |
+| `belt.dip` | none → 210 N per m/s | opposite belts had no effect on Grandma |
+| sweep direction of double hammer, pair and sweeping jet | either → always along with the team | against it there was no opening at all |
+
+**The game as a whole** (`npm run report:feel`, 12 runs of 150 s, before → after):
+
+| | Drops per 100 m, Easy | Normal | Hard |
+|---|---|---|---|
+| Simulated novice | 0.11 → 0.19 (4 → 7 drops) | 0.18 → 0.16 (7 → 6) | 0.22 → 0.15 (8 → 6) |
+| Careful autopilot | 0 → 0.02 (0 → 1) | 0 → 0 | 0 → 0 |
+
+These are too few drops to call it easier or harder. Carrying itself did not change: all ten manoeuvres give the same numbers as before. The autopilot's one drop was the old toy truck. Over 120 further runs (40 routes, three difficulties, about 49 km) it dropped her 4 times against 2 before, every time at the toy truck and never at a machine.
+
+One thing to watch: on Easy, 4 of the novice's 7 drops happened in hammer sections.
+
+### Impact: how hard the machines hit (28 December 2026)
+
+Numbers are in `TUNING.impact`. The question was not "harder?" but "more moments of panic that end well?". Measured with `npm run report:impact`: 17 obstacles × 6 kinds of simulated player × 3 difficulties × 1 and 3 bots × 16 routes = 9,792 crossings for each tuning. **Scripts, not people. They can't say whether it is fun.**
+
+A = before this pass, B = enhanced (what the game now uses), C = high chaos (experiment, development only). Each cell reads A / B / C. Columns with * count only crossings where something happened. "few" = fewer than 8 near-drops.
+
+| | Something happens | Grip lost* | Most tilt* | Off their place*, m | Near-drop | Saved | Dropped | Recovery*, s | 24 m in, s |
+|---|---|---|---|---|---|---|---|---|---|
+| Easy | 22% / 23% / 26% | 40% / 35% / 40% | 19° / 19° / 22° | 1.1 / 1.0 / 1.2 | 1.1% / 0.4% / 1.5% | 26% / 50% / 82% | 1.0% / 0.3% / 0.7% | 1.1 / 1.0 / 1.0 | 10.3 / 10.4 / 10.4 |
+| Normal | 23% / 26% / 30% | 48% / 45% / 44% | 20° / 21° / 23° | 1.3 / 1.3 / 1.6 | 2.4% / 3.7% / 6.0% | 51% / 76% / 68% | 1.3% / 0.9% / 2.3% | 1.2 / 1.2 / 1.3 | 10.2 / 10.3 / 10.2 |
+| Hard | 23% / 34% / 48% | 57% / 51% / 48% | 20° / 21° / 23° | 1.4 / 1.4 / 1.5 | 3.0% / 6.0% / 9.9% | 34% / 62% / 62% | 2.1% / 2.5% / 4.6% | 1.3 / 1.4 / 1.4 | 10.4 / 10.5 / 10.5 |
+
+The obstacles that were already there, for comparison (untouched, identical in A and B):
+
+| | Something happens | Grip lost* | Most tilt* | Off their place*, m | Near-drop | Saved | Dropped | Recovery*, s | 24 m in, s |
+|---|---|---|---|---|---|---|---|---|---|
+| Toy truck | 60% | 90% | 34° | 3.9 | 25.4% | 20% | 23.5% | 2.2 | 11.3 |
+| Beach balls | 83% | 91% | 32° | 4.5 | 29.0% | 39% | 21.5% | 2.0 | 12.4 |
+| Lamp | 14% | 21% | 21° | 0.5 | 0.0% | few | 0.0% | 1.1 | 9.5 |
+| Traffic | 36% | 64% | 24° | 2.2 | 3.5% | 6% | 4.6% | 1.4 | 11.7 |
+
+| | Something happens | Grip lost* | Most tilt* | Off their place*, m | Near-drop | Saved | Dropped | Recovery*, s | 24 m in, s |
+|---|---|---|---|---|---|---|---|---|---|
+| Single hammer | 31% / 31% / 31% | 63% / 62% / 66% | 19° / 20° / 23° | 1.6 / 2.0 / 3.1 | 4.2% / 5.6% / 10.0% | 59% / 55% / 58% | 1.9% / 2.9% / 5.8% | 1.4 / 1.6 / 1.8 | 10.5 / 10.6 / 10.4 |
+| Double-ended | 41% / 41% / 41% | 63% / 57% / 63% | 17° / 17° / 21° | 1.5 / 1.6 / 2.5 | 4.6% / 5.6% / 11.0% | 30% / 77% / 65% | 3.5% / 1.5% / 4.8% | 1.5 / 1.5 / 1.7 | 10.5 / 10.9 / 10.6 |
+| Alternating pair | 42% / 42% / 42% | 71% / 68% / 72% | 19° / 21° / 25° | 2.0 / 2.3 / 3.1 | 7.7% / 7.7% / 15.4% | 35% / 69% / 64% | 5.8% / 3.1% / 8.3% | 1.6 / 1.7 / 1.8 | 10.0 / 10.5 / 9.9 |
+| Pendulum | 40% / 40% / 40% | 60% / 59% / 64% | 18° / 19° / 24° | 1.6 / 1.7 / 2.6 | 3.3% / 8.5% / 13.5% | 59% / 75% / 68% | 1.5% / 2.3% / 5.0% | 1.3 / 1.4 / 1.4 | 11.5 / 11.8 / 11.6 |
+| Belt back | 10% / 26% / 43% | 24% / 28% / 33% | 21° / 18° / 19° | 0.6 / 0.5 / 0.6 | 0.2% / 0.2% / 0.4% | few / few / few | 0.2% / 0.2% / 0.2% | 0.7 / 1.2 / 1.6 | 11.0 / 11.0 / 11.1 |
+| Belt forward | 17% / 24% / 42% | 24% / 26% / 28% | 20° / 19° / 19° | 0.9 / 0.8 / 0.7 | 0.2% / 0.4% / 0.6% | few / few / few | 0.0% / 0.0% / 0.0% | 0.8 / 1.2 / 1.2 | 8.8 / 8.8 / 8.9 |
+| Belt sideways | 11% / 25% / 32% | 27% / 19% / 17% | 20° / 22° / 24° | 0.6 / 0.5 / 0.5 | 0.4% / 0.8% / 2.1% | few / few / 80% | 0.0% / 0.0% / 0.4% | 0.9 / 0.8 / 0.9 | 9.1 / 9.1 / 9.1 |
+| Two ways at once | 22% / 29% / 46% | 48% / 46% / 37% | 23° / 23° / 21° | 1.6 / 1.4 / 1.0 | 4.2% / 6.0% / 8.3% | 5% / 57% / 76% | 4.2% / 3.1% / 3.1% | 1.4 / 1.3 / 1.2 | 9.0 / 9.1 / 9.1 |
+| Reversing belt | 14% / 22% / 39% | 19% / 23% / 28% | 20° / 19° / 19° | 0.5 / 0.5 / 0.5 | 0.2% / 0.4% / 0.6% | few / few / few | 0.2% / 0.0% / 0.0% | 0.9 / 1.0 / 1.1 | 9.4 / 9.3 / 9.4 |
+| Single jet | 16% / 21% / 23% | 30% / 35% / 40% | 21° / 24° / 27° | 0.6 / 0.6 / 0.7 | 0.4% / 1.0% / 3.3% | few / few / 69% | 0.2% / 0.4% / 1.0% | 1.0 / 1.0 / 1.0 | 11.1 / 11.1 / 11.1 |
+| Left and right | 16% / 23% / 25% | 31% / 36% / 44% | 22° / 23° / 27° | 0.6 / 0.7 / 0.8 | 1.0% / 1.9% / 2.9% | few / 44% / 64% | 0.6% / 1.0% / 1.0% | 1.0 / 0.9 / 1.0 | 11.5 / 11.6 / 11.5 |
+| Sweeping jet | 14% / 18% / 20% | 31% / 40% / 45% | 22° / 24° / 26° | 0.6 / 0.7 / 0.8 | 0.8% / 3.1% / 4.2% | few / 67% / 55% | 0.4% / 1.0% / 1.9% | 1.1 / 1.1 / 1.2 | 10.5 / 10.6 / 10.7 |
+| Timed bursts | 17% / 21% / 24% | 30% / 37% / 43% | 22° / 24° / 26° | 0.6 / 0.7 / 0.8 | 0.6% / 1.9% / 2.9% | few / 56% / 71% | 0.2% / 0.8% / 1.2% | 1.0 / 1.0 / 1.0 | 10.8 / 10.9 / 10.9 |
+
+| | Something happens | Grip lost* | Most tilt* | Off their place*, m | Near-drop | Saved | Dropped | Recovery*, s | 24 m in, s |
+|---|---|---|---|---|---|---|---|---|---|
+| Expert | 0% / 0% / 5% | – / – / 17% | – / – / 17° | – / – / 0.3 | 0.0% / 0.0% / 0.0% | few / few / few | 0.0% / 0.0% / 0.0% | – / – / 1.1 | 8.1 / 8.1 / 8.1 |
+| Careful | 1% / 4% / 12% | 28% / 11% / 15% | 7° / 16° / 18° | 0.5 / 0.4 / 0.4 | 0.0% / 0.0% / 0.0% | few / few / few | 0.0% / 0.0% / 0.0% | 0.3 / 0.9 / 1.0 | 8.5 / 8.5 / 8.6 |
+| Average | 26% / 28% / 35% | 40% / 37% / 38% | 19° / 19° / 20° | 1.0 / 1.1 / 1.3 | 0.7% / 1.0% / 2.2% | 33% / 80% / 73% | 0.5% / 0.3% / 0.9% | 1.1 / 1.1 / 1.2 | 11.1 / 11.1 / 11.1 |
+| Impatient | 17% / 23% / 31% | 60% / 53% / 52% | 18° / 18° / 21° | 1.3 / 1.3 / 1.5 | 1.5% / 1.9% / 3.2% | 70% / 88% / 78% | 0.5% / 0.2% / 0.9% | 1.4 / 1.2 / 1.2 | 7.9 / 8.0 / 8.0 |
+| Clumsy | 50% / 55% / 58% | 48% / 48% / 50% | 21° / 22° / 24° | 1.4 / 1.5 / 1.8 | 6.0% / 7.6% / 12.4% | 30% / 69% / 72% | 4.7% / 2.8% / 5.2% | 1.2 / 1.3 / 1.3 | 16.3 / 16.6 / 16.3 |
+| Careless | 19% / 30% / 38% | 52% / 45% / 48% | 19° / 23° / 26° | 1.2 / 1.0 / 1.3 | 2.5% / 6.2% / 11.1% | 44% / 53% / 52% | 1.5% / 3.0% / 5.7% | 1.1 / 1.2 / 1.4 | 7.9 / 8.0 / 8.0 |
+
+**What was wrong with A, and what changed**
+
+| Found | Change |
+|---|---|
+| Four carriers shrugged off every hit (0 near-drops in 24 hits) | what reaches the chair grows by 0.9 for every carrier over two |
+| Most hits knocked you clean off, the bot put the chair down, and nothing more happened | a middle kind of hit: shoved and stumbling, still holding on |
+| You and the only bot could end up on the same side: 22–40° of tilt that nobody can level | the bot changes corners (near machines only; the guard for sloppy play elsewhere is unchanged) |
+| Jets tipped her past the point of no return without a catch | the push fades with the tilt |
+| Your own Q against a jet hardly mattered: one bracing bot already counted for everybody | everybody who steadies takes their share (standing in a jet with one bot: 41° of tilt without Q, 20° with) |
+| Water blamed the "tilt" for her first slide | the water is named first |
+| On opposite belts "hold Q and stand still" could not work | in an emergency, whoever steadies digs in: 25% of the belt |
+| Easy, Normal and Hard felt the same | impact × 0.7 / 1 / 1.25 |
+
+| Value | A → B | (C) |
+|---|---|---|
+| Square hit: speed, up, stun, grip | 5, 3, 0.55 s, 0.5 → 6.2, 3.8, 0.6 s, 0.42 | 8.6, 5.4, 0.85 s, 0.5 |
+| Shove: speed, stumble | 2.8, none → 4.3, 0.55 s | 5, 0.8 s |
+| Same hammer, same person again after | 0.8 → 2.4 s | 2.4 s |
+| Foam on the chair, most | 950 → 1,500 N | 2,200 N |
+| Belts: sag, lean, sliding apart | 210, 0, 0 → 380, 90, 0.55 | 520, 135, 0.75 |
+| Water: push, on the chair, seat | 16 m/s², 820 N, 1.1 → 26, 1,950 N, 2.1 | 30, 2,100 N, 2.3 |
+| Warning before a belt turns | 1.7 → 3 s (all three) | 3 s |
+
+**Whole runs** (`report:feel`, simulated novice, 40 runs of 150 s, A → B): drops per 100 m Easy 0.18 → 0.08, Normal 0.15 → 0.08, Hard 0.21 → 0.19; near-drops saved 5 of 25 → 6 of 14, 33 of 53 → 38 of 49, 59 of 85 → 56 of 79. Hammer sections cost her 12 → 1 lives on Easy. All ten carrying manoeuvres are unchanged.
+
+A first version of B dropped her on plain belts on Hard (6 of 12 drops in 12 runs), because stepping on one after the other counted as being pulled apart. Now only belts running against each other do.
+
+The toy truck and the beach balls were left alone in this pass and were by far the hardest things on the road. They got their own pass a day later:
+
+### Toy truck and beach balls (29 December 2026, Endless only)
+They were walls moving at 6–11 m/s: they pushed the chair with unlimited force, had one speed for all difficulties (twice as fast as in Story, because Endless is wider), no marks on the ground, and a hit usually took the very hand that could have saved her. Slowing them down alone hardly helped (drops 23.5 → 22.7% and 21.5 → 24.4% in a trial). Story's own truck and balls are untouched.
+
+**Now** (`TUNING.toys`, `src/sim/ToyForces.ts`, `src/maps/Toys.ts`, `src/rendering/ToyVisuals.ts`):
+- One run across the path is one hit: a brush (a wobble), a shove (you stumble, still holding on) or a full hit. How squarely it lands and how fast it closes in on you decide which. Then the toy leaps over everybody.
+- The push is a single impulse with a ceiling, and it fades between 20° and 44° of tilt, so a toy never throws her straight out. The truck can knock you off your feet; balls never do.
+- After a proper hit toys only brush past for a few seconds, and the catch window waits while the truck has every human off the poles.
+- Painted on the ground: the lane, and a red and cream line to wait at. Arrows run ahead of each toy: three big red ones when it is coming at you, one small yellow one when it is leaving. A toot or a bounce just before it arrives. A tip the first two times.
+- Bots step back from a toy that is coming, and the only bot changes corners when it is on your side.
+- **Promise, kept by tests:** from the line there is always a moment to walk past untouched on Easy and Normal, and at least to run past on Hard.
+
+| | Before | Easy | Normal | Hard |
+|---|---|---|---|---|
+| Pace, truck / balls | 1 / 1 everywhere | 0.72 / 0.6 | 0.85 / 0.7 | 1 / 0.88 |
+| Everything a hit does | – | × 0.7 | × 1 | × 1.2 |
+| Only brushes for | – | 3.6 s | 3.2 s | 2.4 s |
+
+| | Before | Brush | Shove | Full hit | Ceiling |
+|---|---|---|---|---|---|
+| Truck, impulse on the chair | unlimited | 30 N·s | 100 | 175 (3.9 m/s) | 420 (four carriers) |
+| Balls, impulse on the chair | unlimited | 20 N·s | 60 | 95 (2.1 m/s) | 230 (four carriers) |
+| Grip lost, truck / balls | 0.45 | 0.06 / 0.04 | 0.2 / 0.12 | 0.3 / 0.18 | |
+
+**Evidence** (`npm run report:toys`, simulated players, 480 crossings each, everybody but the perfect one; same seeds, clock and waiting place). Each cell: original / limited push only / final. * = only crossings with a collision.
+
+Toy truck
+| | Collisions | Near-drops | Saved | Dropped | Grip lost* | Most tilt* | Recovery | Crossing |
+|---|---|---|---|---|---|---|---|---|
+| **All** | 50 / 52 / 35% | 25.4 / 18.3 / 14.6% | 20 / 84 / 86% | 23.5 / 3.1 / 2.3% | 98 / 51 / 59% | 37 / 21 / 21° | 2.2 / 0.9 / 1.0 s | 11.3 / 10.8 / 10.7 s |
+| Easy | 49 / 51 / 23% | 15.0 / 0.0 / 0.0% | 46 / – / –% | 14.4 / 0.0 / 0.0% | 97 / 39 / 50% | 38 / 18 / 17° | 2.5 / 0.7 / 0.8 s | 11.6 / 10.8 / 10.9 s |
+| Normal | 50 / 52 / 31% | 28.7 / 25.0 / 13.8% | 23 / 88 / 95% | 23.8 / 3.1 / 0.6% | 98 / 52 / 63% | 36 / 21 / 19° | 2.2 / 0.9 / 1.1 s | 11.4 / 10.8 / 10.7 s |
+| Hard | 51 / 52 / 52% | 32.5 / 30.0 / 30.0% | 4 / 82 / 82% | 32.5 / 6.2 / 6.2% | 99 / 61 / 60% | 36 / 23 / 23° | 1.9 / 1.0 / 1.0 s | 10.8 / 10.6 / 10.6 s |
+| 2 carriers | 51 / 52 / 32% | 30.4 / 15.4 / 10.0% | 23 / 89 / 88% | 27.5 / 2.1 / 1.7% | 97 / 37 / 45% | 43 / 22 / 23° | 1.4 / 0.7 / 0.7 s | 11.2 / 10.5 / 10.8 s |
+| 4 carriers | 49 / 52 / 39% | 20.4 / 21.2 / 19.2% | 14 / 81 / 85% | 19.6 / 4.2 / 2.9% | 99 / 65 / 70% | 31 / 19 / 19° | 3.3 / 1.2 / 1.5 s | 11.4 / 11.1 / 10.7 s |
+
+Beach balls
+| | Collisions | Near-drops | Saved | Dropped | Grip lost* | Most tilt* | Recovery | Crossing |
+|---|---|---|---|---|---|---|---|---|
+| **All** | 81 / 81 / 36% | 29.0 / 12.1 / 7.7% | 39 / 95 / 84% | 21.5 / 0.6 / 1.2% | 93 / 41 / 48% | 32 / 21 / 23° | 2.0 / 0.8 / 0.8 s | 12.4 / 11.3 / 11.7 s |
+| Easy | 81 / 81 / 30% | 13.1 / 0.0 / 0.0% | 43 / – / –% | 11.2 / 0.0 / 0.0% | 92 / 30 / 34% | 31 / 21 / 24° | 2.0 / 0.6 / 0.6 s | 12.6 / 11.2 / 12.4 s |
+| Normal | 81 / 81 / 24% | 30.6 / 8.8 / 1.2% | 42 / 93 / 100% | 20.6 / 0.6 / 0.0% | 93 / 42 / 49% | 32 / 22 / 24° | 2.0 / 0.8 / 0.9 s | 12.2 / 11.4 / 11.3 s |
+| Hard | 81 / 81 / 54% | 43.1 / 27.5 / 21.9% | 36 / 96 / 83% | 32.5 / 1.2 / 3.8% | 94 / 52 / 56% | 32 / 22 / 23° | 1.9 / 0.9 / 1.0 s | 12.2 / 11.4 / 11.4 s |
+| 2 carriers | 78 / 78 / 30% | 37.1 / 5.4 / 3.8% | 32 / 85 / 78% | 29.6 / 0.8 / 0.8% | 88 / 32 / 36% | 38 / 18 / 22° | 1.3 / 0.6 / 0.6 s | 12.0 / 11.2 / 11.0 s |
+| 4 carriers | 85 / 85 / 42% | 20.8 / 18.8 / 11.7% | 52 / 98 / 86% | 13.3 / 0.4 / 1.7% | 97 / 50 / 57% | 26 / 24 / 24° | 2.6 / 0.9 / 1.2 s | 12.6 / 11.4 / 12.4 s |
+
+On Normal a full truck hit is an emergency every time; holding Q half a second later saves her every time, doing nothing drops her every time (10 of 10 each, `tests/integration/toys.test.ts`). The perfect player waiting at the line is never touched (it was 28% at the truck).
+**Whole runs** (`report:feel`, 12 runs of 150 s): novice drops Easy 3 → 2, Normal 4 → 2, Hard 6 → 7; too few to call. All ten carrying manoeuvres give the same numbers as before.
+**To compare by hand:** `npm run dev`, `/?obstacle=truck` or `/?obstacle=balls`, keys 4, 5, 6 (original, limited, final).
 
 ## Jump input (Dec 2026)
 

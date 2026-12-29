@@ -4,6 +4,8 @@ import { NEIGHBORHOOD_ROADS, type Road } from '../maps/Neighborhood';
 import { TUNING as T } from '../config/tuning';
 import type { Simulation } from '../sim/Simulation';
 import type { PathPoint, WaitRule } from '../maps/Endless';
+import { clearToCross } from '../maps/Machines';
+import { toysClear } from '../maps/Toys';
 
 /** Turn an endless-mode wait rule into a check against the live hazard clock. */
 function waitCheck(rule: WaitRule): (sim: Simulation) => boolean {
@@ -13,7 +15,7 @@ function waitCheck(rule: WaitRule): (sim: Simulation) => boolean {
       return (sim) => {
         const m = sim.mover(rule.mover);
         if (!m) return true;
-        const pose = moverPose(m.def, sim.moverTime, sim.trafficScale);
+        const pose = moverPose(m.def, sim.moverTime, sim.paceOf(m.def));
         const ax = Math.abs(pose.p.x);
         const away = Math.sign(pose.p.x) === Math.sign(pose.v.x);
         return away && ax > rule.min && (rule.kind === 'sweep' || ax < rule.max);
@@ -27,6 +29,18 @@ function waitCheck(rule: WaitRule): (sim: Simulation) => boolean {
       return (sim) => {
         const road = sim.level.roads.find((r) => r.name === rule.road);
         return !road || crossingGap(road, sim.moverTime, sim.trafficScale) >= T.traffic.crossingSeconds;
+      };
+    case 'toys':
+      return (sim) => {
+        const zone = sim.toyZones.find((z) => z.name === rule.zone);
+        const z = sim.chair.translation().z;
+        const clear = (speed?: number) => !zone || toysClear(sim.movers.map((m) => m.def), sim.moverTime, sim.toyPace, sim.chair.translation().x, z, zone.clear, speed);
+        return clear() || clear(T.player.sprintSpeed * 0.9); // at a walk where there is time for it, otherwise at a run
+      };
+    case 'machine':
+      return (sim) => {
+        const zone = sim.machines.zones.find((z) => z.name === rule.zone);
+        return !zone || clearToCross(sim.machines, sim.moverTime, sim.machineScale, zone.x, sim.chair.translation().z, zone.z1);
       };
   }
 }
@@ -199,11 +213,17 @@ export class Autopilot {
     const s = Math.min(1, d / 1.2);
     inp.moveX = (dx / (d || 1)) * s;
     inp.moveZ = (dz / (d || 1)) * s;
+    // on a conveyor: walk against it, or it decides where we go
+    const belt = sim.machineForces.beltAt(me.body.translation());
+    if (belt) {
+      inp.moveX -= belt.x / T.player.walkSpeed;
+      inp.moveZ -= belt.z / T.player.walkSpeed;
+    }
     inp.sprint = sim.realTime < this.sprintUntil;
     // jump hurdles just before my feet reach them
     const p = me.body.translation();
     for (const hz of sim.level.hurdles) if (p.z > hz && p.z - (hz + 0.25) < 0.75 && me.onGround) inp.jump = true;
-    if (sim.tiltDeg > 9 || sim.grandma.emergency || sim.surprises.current) inp.stabilise = true;
+    if (sim.tiltDeg > 9 || sim.grandma.emergency || sim.surprises.current || sim.machineForces.waterThreat(c.z)) inp.stabilise = true;
     return inp;
   }
 }

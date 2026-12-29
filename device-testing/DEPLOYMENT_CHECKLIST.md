@@ -23,8 +23,8 @@ Until step 4 that preview uses whatever `VITE_RELAY_URL` says for previews, poss
 
 ## 2. GitHub Actions
 Pushing `release-check` does not start the tests by itself. GitHub → **Actions** → **CI** → **Run workflow** → branch `release-check`. (Or open a pull request into `master`, but **never press Merge**: it makes a different commit, and it deploys.)
-- [ ] "Types, tests and builds" is green: 306 tests, 3 builds.
-- [ ] "Browser tests" is green: 13 suites. If not: download the artifact and stop.
+- [ ] "Types, tests and builds" is green: 524 tests, 3 builds (306 before the Endless machines).
+- [ ] "Browser tests" is green: 14 suites (13 before the Endless machines). If not: download the artifact and stop.
 
 ## 3. A separate staging relay on Cloudflare
 ```powershell

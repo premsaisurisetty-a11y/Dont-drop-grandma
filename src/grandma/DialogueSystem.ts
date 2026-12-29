@@ -33,7 +33,14 @@ export type DialogueKey =
   | 'milestone'
   | 'newBest'
   | 'practice'
-  | 'practiceMiss';
+  | 'practiceMiss'
+  | 'hammerMiss'
+  | 'hammerHit'
+  | 'beltBack'
+  | 'beltForward'
+  | 'beltSplit'
+  | 'soaked'
+  | 'repeatFail';
 
 interface Entry {
   lines: string[];
@@ -54,7 +61,7 @@ export const DIALOGUE: Record<DialogueKey, Entry> = {
   complete: { lines: ['Not bad, you little potatoes!', 'Bingo, here I come!'], priority: 5, cooldown: 0 },
   fail: { lines: ["You're all grounded!", 'I am writing you OUT of my will!', 'I felt that in my HIP.', 'No pudding. For ANYONE.'], priority: 5, cooldown: 0 },
   emergency: { lines: ['CATCH ME!', "I'M SLIDING!"], priority: 4, cooldown: 1 },
-  caught: { lines: ['Phew. Nice catch, dear.', "That's my grandchild!", 'Lovely hands, sweetie.'], priority: 4, cooldown: 2 },
+  caught: { lines: ['Phew. Nice catch, dear.', "That's my grandchild!", 'Lovely hands, sweetie.', 'Finally! Someone competent!'], priority: 4, cooldown: 2 },
   lastSecond: { lines: ['I saw my WHOLE life! Mostly bingo.', 'My heart just skipped a decade!', 'That was closer than my last haircut!'], priority: 5, cooldown: 2 },
   grabbed: { lines: ['Ooh, up we go!', 'Gently now…'], priority: 1, cooldown: 20 },
   gripLost: { lines: ['Butterfingers!', 'Who let go?!'], priority: 3, cooldown: 3 },
@@ -75,6 +82,13 @@ export const DIALOGUE: Record<DialogueKey, Entry> = {
   nearMiss: { lines: ['I could smell his aftershave!', 'He nearly took my slipper!', 'LEARN TO DRIVE, YOU MELON!', 'I am too pretty to be roadkill!'], priority: 4, cooldown: 8 },
   milestone: { lines: ["I've never been this far from my kettle!", 'Look at us go, potatoes!', 'Are we in another country yet?'], priority: 4, cooldown: 2 },
   newBest: { lines: ['A new record! Put it on the fridge!', "Further than EVER! I'm so proud!"], priority: 5, cooldown: 2 },
+  hammerMiss: { lines: ['That almost fixed my back!', 'Ooh, a free haircut!', 'It MISSED me. Rude.', 'I have swatted flies harder than that!'], priority: 3, cooldown: 9 },
+  hammerHit: { lines: ['Who put a mattress on a stick?!', 'BONK! I heard that one.', 'My chiropractor charges for that!', 'I felt my knees swap places!'], priority: 4, cooldown: 4 },
+  beltBack: { lines: ['I thought we were going somewhere!', 'The pavement is walking the wrong way!', 'We have passed this spot TWICE.'], priority: 3, cooldown: 14 },
+  beltForward: { lines: ['Now THIS is a proper pavement!', 'Wheee! Do not tell my doctor.', 'At last, something that moves!'], priority: 3, cooldown: 14 },
+  beltSplit: { lines: ['My left half is leaving!', 'Pick ONE direction, potatoes!', 'I am not a wishbone!'], priority: 3, cooldown: 14 },
+  soaked: { lines: ['I already had my bath!', 'My perm! My beautiful perm!', 'I am a grandma, not a geranium!', 'Now my biscuits are soup!'], priority: 4, cooldown: 7 },
+  repeatFail: { lines: ['Who hired you people?', 'The same one? AGAIN?', 'Shall I carry YOU?'], priority: 4, cooldown: 0 },
   practice: { lines: ['Ooh! I’m sliding!'], priority: 5, cooldown: 0 },
   practiceMiss: { lines: ['Never mind, dear. Again!', 'Nearly! One more time.'], priority: 5, cooldown: 0 },
 };

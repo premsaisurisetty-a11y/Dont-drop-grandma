@@ -6,7 +6,7 @@ import { NEIGHBORHOOD, NEIGHBORHOOD_BOXES, NEIGHBORHOOD_CHECKPOINTS, NEIGHBORHOO
  * the Simulation builds colliders from it, the Renderer builds placeholder meshes from it.
  */
 export type BoxKind = 'floor' | 'wall' | 'sofa' | 'shelf' | 'hurdle' | 'decor' | 'rug' | 'ramp' | 'counter' | 'puddle'
-  | 'grass' | 'paving' | 'fence' | 'boundary' | 'planter' | 'stall';
+  | 'grass' | 'paving' | 'fence' | 'boundary' | 'planter' | 'stall' | 'barrier' | 'machine';
 
 export interface StaticBox {
   name: string;
@@ -38,6 +38,8 @@ export interface MoverDef {
   motion: MoverMotion;
   knock: boolean; // knocks players over on contact
   color: number;
+  /** Endless only: hits are limited (src/sim/ToyForces.ts) and its pace depends on the difficulty */
+  toy?: 'truck' | 'ball';
 }
 
 export interface ZoneDef {

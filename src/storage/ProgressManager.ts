@@ -3,6 +3,7 @@ import type { Volumes } from '../audio/AudioManager';
 import { isDifficulty, type Difficulty } from '../config/difficulty';
 import { cleanSettings, defaultSettings, type Settings } from '../config/settings';
 import type { IconName } from '../ui/icons';
+import type { Lesson } from '../ui/MachineCoach';
 
 export interface Achievement {
   id: string;
@@ -41,6 +42,8 @@ export interface Progress {
   settings: Settings;
   /** first-run tutorial: still to do, or finished / skipped */
   tutorial: 'new' | 'done';
+  /** how many machines of each family, toy trucks and rows of balls were got past (the first ones come with a tip) */
+  machinesMet: Partial<Record<Lesson, number>>;
 }
 
 export const defaultVolumes = (): Volumes => ({ master: 0.8, music: 0.6, sfx: 0.9, voice: 0.9, muted: false });
@@ -57,6 +60,7 @@ const defaults = (): Progress => ({
   achievements: [],
   aiTeammates: 1,
   tutorial: 'new',
+  machinesMet: {},
   volumes: defaultVolumes(),
   settings: defaultSettings(),
 });
@@ -86,6 +90,7 @@ export class ProgressManager {
       if (!isDifficulty(this.data.difficulty)) this.data.difficulty = 'normal';
       this.data.routeRecords ??= {};
       this.data.endlessRecords ??= {};
+      if (typeof this.data.machinesMet !== 'object' || !this.data.machinesMet) this.data.machinesMet = {};
       if (this.data.route !== 'story') this.data.route = 'endless';
     } catch {
       /* storage unavailable */

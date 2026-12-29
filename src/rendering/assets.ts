@@ -5,6 +5,7 @@ import { EXPRESSION_KEYS, GRANDMA_CLIPS } from './GrandmaAnimator';
 import { CARRIER_CLIPS } from './PlayerAnimator';
 import { PLAYER_COLOURS } from '../sim/Simulation';
 import { kitSpecs } from './Scenery';
+import { machineKitSpecs } from './MachineVisuals';
 
 /**
  * Asset registry: every Blender model the game knows about.
@@ -131,6 +132,8 @@ for (const [id, make, size, fallbackSize] of VEHICLE_SPECS)
 
 /** Environment kits (art/blender/environment): one GLB per kit, one node per prop. See Scenery.ts. */
 ASSET_SPECS.push(...kitSpecs(modelUrl));
+/** Endless machines (art/blender/obstacles): one GLB per family, one node per moving part. See MachineVisuals.ts. */
+ASSET_SPECS.push(...machineKitSpecs(modelUrl));
 
 /** Small parts sitting on or inside a bigger one: their shadow can't be told apart, but costs a draw call each. */
 const NO_SHADOW: Record<string, string[]> = {

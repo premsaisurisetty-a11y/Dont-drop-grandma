@@ -25,6 +25,8 @@ import { wantsStill } from './ui/motion';
 import { DebugOverlay } from './ui/DebugOverlay';
 import { PlaytestLog } from './dev/PlaytestLog';
 import { trafficThreats } from './sim/Danger';
+import { beltTurnsIn, cannonState, jetOffset } from './maps/Machines';
+import { isToy, toyArrives, toyPass } from './maps/Toys';
 import { createAssetManager } from './rendering/assets';
 import { AutoQuality } from './rendering/AutoQuality';
 import { installErrorToast } from './ui/ErrorToast';
@@ -71,6 +73,8 @@ function loadingScreen() {
 const loading = loadingScreen();
 
 const pokiBuild = import.meta.env.MODE === 'poki';
+/** The obstacle lab is for development: `npm run dev`, or a build made with VITE_OBSTACLE_LAB=1. Everywhere else this is `false` and the code is left out. */
+const OBSTACLE_LAB = !!import.meta.env.DEV || import.meta.env.VITE_OBSTACLE_LAB === '1';
 /** a little under 1/30 s, so a 60 Hz screen lands on every second frame */
 const MENU_FRAME_MS = 30;
 
@@ -109,7 +113,7 @@ async function boot() {
   let autopilot = !pokiBuild && params.has('autopilot') ? new Autopilot(sim) : null;
 
   const lockPointer = () => {
-    if (touch.enabled) return;
+    if (touch.enabled || (OBSTACLE_LAB && params.has('obstacle'))) return; // the lab's panel needs the mouse
     try {
       canvas.requestPointerLock?.()?.catch?.(() => {});
     } catch {
@@ -471,7 +475,10 @@ async function boot() {
   });
   ev.on('milestone', () => audio.play('milestone'));
   const horn = (what: string, gain: number) => audio.play(what === 'lorry' ? 'horn_lorry' : what === 'bike' ? 'horn_bike' : 'horn_car', { gain });
-  ev.on('nearMiss', ({ what }) => horn(what, 1));
+  ev.on('nearMiss', ({ what }) => (what === 'hammer' ? audio.play('release') : horn(what, 1))); // a hammer only makes a draught
+  ev.on('bonk', () => audio.play('smack', { gain: 0.7 }));
+  ev.on('toy', ({ name }) => name.includes('ball') && audio.play('pop'));
+  ev.on('soaked', ({ playerId }) => sim.impact.flair > 0 && audio.play('smack', { gain: playerId === sim.localIndex || playerId < 0 ? 0.7 : 0.4 }));
   ev.on('course', () => newRunStarted());
   ev.on('restart', () => {
     if (hud.current === 'screen-fail' || hud.current === 'screen-win') {
@@ -535,6 +542,21 @@ async function boot() {
   }
 
   const debug = pokiBuild ? null : new DebugOverlay(sim, log); // F3 is for us, not for players
+  if (OBSTACLE_LAB && params.has('obstacle')) {
+    const { openLab } = await import('./dev/ObstacleLab');
+    progress.data.tutorial = 'done';
+    progress.data.route = 'endless';
+    openLab(sim, params.get('obstacle'), () => {
+      if (sim.course !== 'endless') sim.setCourse('endless');
+      sim.restartLevel();
+      startPlaying();
+      sim.checkpointIndex = 0; // straight to the machine
+      sim.restartFromCheckpoint();
+    }, params.get('impact'), params.get('toys'));
+    sim.setCourse('endless');
+    sim.resetToMenu();
+  }
+
   let acc = 0;
   let last = performance.now();
   let judged = last;
@@ -721,6 +743,50 @@ async function boot() {
       }
     }
     if (!sim.onRoad) honked.clear();
+    machineSounds(live, dt);
+  };
+  /** Machines near the team, with the sounds the game already has: a creak as pressure builds, a slap where water hits, beeps before a belt turns. */
+  const heard = new Map<object, string>();
+  let slapIn = 0;
+  const machineSounds = (live: boolean, dt: number) => {
+    slapIn -= dt;
+    const c = sim.chairTrack.p;
+    if (!live) return;
+    for (const d of sim.machines.cannons) {
+      const gap = Math.abs(d.z - c.z);
+      if (gap > 9) continue;
+      const s = cannonState(d, sim.moverTime, sim.machineScale);
+      if (heard.get(d) !== s.phase) {
+        heard.set(d, s.phase);
+        if (s.phase === 'pressure') audio.play('creak');
+        else if (s.phase === 'spray') audio.play('release', { gain: 1 - gap / 12 });
+      }
+      if (s.power > 0 && slapIn <= 0 && sim.players.some((p) => { const o = jetOffset(d, s.angle, p.track.p.x, p.track.p.z); return o.along > 0 && o.aside < T.machines.water.radius + T.player.radius; })) {
+        slapIn = 0.34;
+        audio.play('smack', { gain: 0.45 });
+      }
+    }
+    for (const b of sim.machines.belts) {
+      if (!b.reverse || Math.abs((b.z0 + b.z1) / 2 - c.z) > 9) continue;
+      const beat = String(Math.ceil(beltTurnsIn(b, sim.moverTime, sim.beltScale)) || ''); // 3, 2, 1, and off it goes
+      if (heard.get(b) !== beat) {
+        if (beat) audio.play('step', { gain: 0.6 });
+        else if (heard.get(b) === '1') audio.play('horn_bike', { gain: 0.5 });
+        heard.set(b, beat);
+      }
+    }
+    // a toy on its way to the team, once a run: a toot from the truck, a bounce from a ball
+    if (sim.toys.cues && sim.toyForces.zoneAt(c.z, 2.5))
+      for (const m of sim.movers) {
+        if (!isToy(m.def) || Math.abs(m.def.motion.type === 'sweepX' ? m.def.motion.z - c.z : 99) > 6) continue;
+        const run = String(toyPass(m.def, sim.moverTime, sim.toyPace));
+        if (heard.get(m) === run) continue;
+        const eta = toyArrives(m.def, sim.moverTime, sim.toyPace, c.x);
+        if (eta === null || eta > 1) continue;
+        heard.set(m, run);
+        audio.play(m.def.toy === 'truck' ? 'horn_bike' : 'pop', { gain: 0.4 });
+      }
+    if (heard.size > 40) heard.clear();
   };
   requestAnimationFrame(frame);
 

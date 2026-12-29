@@ -78,7 +78,15 @@ export type GameEvents = {
   caught: { timeLeft: number; lastSecond: boolean; practice?: boolean };
   fall: DropInfo;
   failed: { message: string; drop: DropInfo };
-  /** a vehicle just missed the team on a crossing */
+  /** a foam hammer touched somebody without knocking them over; `hard` = shoved, not just brushed */
+  bonk: { playerId: number; hard?: boolean };
+  /** a foam hammer ran into Grandma's chair */
+  walloped: Record<string, never>;
+  /** an Endless toy (its name) hit somebody or the chair and leaps over them; `power` 0.2 a brush … 1 full on */
+  toy: { name: string; power: number };
+  /** a water jet has just caught somebody (-1 = Grandma) */
+  soaked: { playerId: number };
+  /** a vehicle or a foam hammer just missed the team */
   nearMiss: { what: string };
   /** Endless: a round distance was passed */
   milestone: { distance: number };

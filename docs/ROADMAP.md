@@ -6,7 +6,7 @@ Browser 3D co-op physics comedy · TypeScript · Three.js · Rapier · Vite · P
 How to use this file:
 - Work top to bottom. Each milestone has a **Done when** line: don't start the next milestone's big work until it is met.
 - Tick items (`[x]`) in the same commit that lands them.
-- Before ticking anything, run: `npm run verify` (typecheck, unit tests, the three builds and all thirteen browser tests: smoke, endless, multiplayer, peerjs, relay, grandma, chair, players, vehicles, environment, firsttime, presentation, robust).
+- Before ticking anything, run: `npm run verify` (typecheck, unit tests, the three builds and all fourteen browser tests: smoke, endless, machines, multiplayer, peerjs, relay, grandma, chair, players, vehicles, environment, firsttime, presentation, robust).
 - Tuning numbers go in `src/config/tuning.ts`; gameplay logic stays headless in `src/sim/Simulation.ts` (see `CLAUDE.md`).
 
 ---
@@ -18,7 +18,7 @@ How to use this file:
 | Core carrying (chair physics, grip, balance, emergency catch, drops, checkpoints) | ✅ Playable |
 | Grandma (moods, rage meter, dialogue, surprises, wig rescue, slipper tantrum) | ✅ Playable |
 | Story route: house (living room, kitchen, hallway) → Road to Bingo (≈221 m, 8 checkpoints, traffic) | ✅ Playable |
-| Endless mode (default): seeded chunks, 9 obstacle types, cars/lorries/bikes on crossings, 3 lives | ✅ Playable |
+| Endless mode (default): seeded chunks, 9 obstacle types, cars/lorries/bikes on crossings, 3 lives; from 100 m foam hammers, conveyor belts and water cannons (13 variations) | ✅ Playable; machines not yet played by people |
 | Bots (1–3), Easy/Normal/Hard, achievements, best times/distances | ✅ |
 | Touch controls, compact phone HUD | ✅ (not tested on real phones) |
 | Online co-op: rooms, codes, Quick Play, host-authoritative sim, bot fill, drop-in, host migration; PeerJS / relay / Netlib | ✅ (not tested over the real internet) |
@@ -38,7 +38,7 @@ Goal: a tidy repo where every change is tested automatically.
 - [ ] Commit and push all current work (Prem's changes + Endless) to GitHub
 - [x] Stale build files: builds now empty their folder and write `.vite/manifest.json` (`vite.config.ts`); old copies in `dist/assets` / `dist-poki/assets` listed for deletion; `dist*/` is git-ignored
 - [x] One-command verification: `npm run verify` (typecheck, tests, 3 builds, all browser tests)
-- [ ] GitHub Actions workflow (`.github/workflows/ci.yml`): `typecheck`, `test`, the three builds and all thirteen browser suites on every push and pull request, with screenshots, game state and traces kept when something fails. First run (8ec60fd) failed in the browser suites; cause found and fixed (docs/FINAL_QA_REPORT.md) — tick when a run on GitHub is green
+- [ ] GitHub Actions workflow (`.github/workflows/ci.yml`): `typecheck`, `test`, the three builds and all browser suites on every push and pull request, with screenshots, game state and traces kept when something fails. First run (8ec60fd) failed in the browser suites; cause found and fixed (docs/FINAL_QA_REPORT.md) — tick when a run on GitHub is green
 - [x] `players.py` hand checks no longer flaky on slow software rendering (they wait for states, not milliseconds)
 - [x] Fix the flaky two-window `tests/e2e/multiplayer.py` (now waits on game state instead of fixed timings)
 - [x] In-game FPS / ping overlay (toggle with `F3` or `?debug`)
@@ -107,6 +107,12 @@ Goal: enough game for 20–40 minutes of story plus endless replay.
 - [x] Credits screen (please check the names and roles)
 
 ### Endless additions
+- [x] Foam hammers, conveyor belts, water cannons: 13 variations and 9 tested combinations, Blender models, brought in step by step from 100 m to 1,000 m (`GAME_DESIGN.md`, 28 December 2026)
+- [x] Entertainment pass: three kinds of hammer hit, stumbling, belts that pull apart, splashes, Grandma's reactions, big words, clear difficulties; three presets to compare (28 December 2026)
+- [ ] Choose between B (enhanced) and more or less of it with people: are the machines funny, is the wait clear, is anything unfair? High chaos (C) stays an experiment until then
+- [x] The toy truck and the beach balls: limited hits, a leap over the team, painted lanes and a line to wait at, a pace for each difficulty (29 December 2026)
+- [ ] Ask playtesters: is the truck still scary, are the balls too harmless on Normal, does everybody see the line?
+- [ ] Own recordings for foam, belt and water: today they borrow existing sounds (`docs/AUDIO_NEEDS.md`)
 - [ ] More themes (rain/night street, festival, railway crossing with a gate and train)
 - [ ] New templates: auto-rickshaw lane, speed breakers, stray dog/cow that wanders (pure time-function movers), narrow bridge, flyover underpass walk
 - [ ] Two-way crossing with a central median (stop halfway)
@@ -142,6 +148,7 @@ Goal: replace placeholders with original Blender models without breaking physics
 - [x] Removed the Endless Main Road stretch (walk along the road, roadworks, underpass traffic) at the user's request; road crossings stay
 - [x] Sky dome + warm indoor / bright outdoor light mood, distance culling of scenery beyond the fog
 - [ ] Environment LOD (trees/houses beyond ~40 m) and house walls/floors as kit pieces (still procedural boxes)
+- [x] Endless machines: `hammer.glb`, `conveyor.glb`, `water_cannon.glb` (8,942 triangles, 162 KB)
 - [ ] Hazards: toy truck, doors, lamp, beach balls, carts, spotlights
 
 ### Animation

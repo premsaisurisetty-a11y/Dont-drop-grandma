@@ -1,8 +1,10 @@
+import { toyZone, type ToyZone } from './Toys';
 import type { CheckpointDef, MoverDef, StaticBox, ZoneDef } from './GrandmaHouse';
 import { CROSSWALK_HALF_WIDTH, type Road } from './Neighborhood';
 import { DIFFICULTIES } from '../config/difficulty';
 import { TUNING as T } from '../config/tuning';
 import type { TutorialMarks } from '../sim/Tutorial';
+import { MACHINES, MACHINE_KINDS, buildMachine, isMachine, type MachineKind, type MachineSet, type MachineZone } from './Machines';
 
 /**
  * ENDLESS MODE — a procedurally generated route that never ends.
@@ -22,13 +24,15 @@ export const LOOK_AHEAD = 3; // chunks kept loaded in front of the chair
 export const LOOK_BEHIND = 1;
 export const ENDLESS_LIVES = 3; // drops allowed before the run is over
 
-export type TemplateKind = 'hurdle' | 'truck' | 'balls' | 'lamp' | 'milk' | 'doors' | 'ramp' | 'road' | 'slalom';
+export type TemplateKind = 'hurdle' | 'truck' | 'balls' | 'lamp' | 'milk' | 'doors' | 'ramp' | 'road' | 'slalom' | MachineKind;
 
 export type WaitRule =
   | { kind: 'sweep'; mover: string; min: number } // a sweeping hazard is far away and moving further
   | { kind: 'band'; mover: string; min: number; max: number } // hazard just left the centre band
   | { kind: 'doors'; mover: string; period: number; phase: number }
-  | { kind: 'road'; road: string };
+  | { kind: 'road'; road: string }
+  | { kind: 'toys'; zone: string } // toy truck and balls: the same promise
+  | { kind: 'machine'; zone: string }; // hammers and water cannons: the whole team would get through untouched
 
 /** A point on the suggested line through the chunk (used by the autopilot and tests). */
 export interface PathPoint {
@@ -51,6 +55,8 @@ export interface ChunkDef {
   hurdles: number[];
   slippery: ZoneDef[];
   roads: Road[];
+  machines: MachineSet & { zones: MachineZone[] };
+  toys: ToyZone[];
   checkpoint: CheckpointDef | null;
   path: PathPoint[];
   decor: { x: number; z: number; kind: 'tree' | 'bush' | 'lamp-post'; scale: number }[];
@@ -121,6 +127,7 @@ export const TEMPLATE_LEN: Record<TemplateKind, number> = {
   ramp: 9,
   road: 11.5,
   slalom: 12,
+  ...(Object.fromEntries(MACHINE_KINDS.map((k) => [k, MACHINES[k].length])) as Record<MachineKind, number>),
 };
 
 const REGION_TOP = 5; // keep the first 5 m of a chunk clear for the checkpoint respawn
@@ -134,10 +141,16 @@ interface Built {
   roads: Road[];
   path: PathPoint[];
   cookie: { x: number; z: number } | null;
+  machine?: MachineSet & { zone: MachineZone };
+  toys?: ToyZone | null;
 }
 
 /** One obstacle template, laid out from `zt` (its top edge) downwards. */
 function buildTemplate(kind: TemplateKind, zt: number, id: string, level: number, rng: () => number): Built {
+  if (isMachine(kind)) {
+    const m = buildMachine(kind, zt, id, level, rng);
+    return { boxes: m.boxes, movers: [], hurdles: [], slippery: [], roads: [], path: m.path, cookie: m.cookie, machine: m };
+  }
   const out: Built = { boxes: [], movers: [], hurdles: [], slippery: [], roads: [], path: [], cookie: null };
   const side = rng() < 0.5 ? -1 : 1;
   switch (kind) {
@@ -158,8 +171,10 @@ function buildTemplate(kind: TemplateKind, zt: number, id: string, level: number
         motion: { type: 'sweepX', z, y: 0.45, amp: 7.2, omega: 0.9 * (1 + 0.3 * level), phase: rng() * Math.PI * 2 },
         knock: true,
         color: 0xffcf3a,
+        toy: 'truck',
       });
-      out.path.push({ x: 0, z: zt - 0.2, wait: { kind: 'sweep', mover: `${id} truck`, min: 2.2 }, sprint: 2.2 }, { x: 0, z: zt - 9 });
+      out.toys = toyZone(id, out.movers);
+      out.path.push({ x: 0, z: out.toys!.wait, wait: { kind: 'toys', zone: id }, sprint: 2.2 }, { x: 0, z: zt - 9 });
       break;
     }
     case 'balls': {
@@ -176,8 +191,10 @@ function buildTemplate(kind: TemplateKind, zt: number, id: string, level: number
           motion: { type: 'sweepX', z: zt + dz, y: 0.45, amp: 7.8, omega, phase: phase + ph },
           knock: true,
           color,
+          toy: 'ball',
         });
-      out.path.push({ x: 0, z: zt - 0.2, wait: { kind: 'band', mover: `${id} ballA`, min: 1.6, max: 3.2 }, sprint: 1.8 }, { x: 0, z: zt - 9.5 });
+      out.toys = toyZone(id, out.movers);
+      out.path.push({ x: 0, z: out.toys!.wait, wait: { kind: 'toys', zone: id }, sprint: 1.8 }, { x: 0, z: zt - 9.5 });
       break;
     }
     case 'lamp': {
@@ -321,16 +338,57 @@ function pick(rng: () => number, index: number, maxLen: number, after: TemplateK
   return options[options.length - 1]!.kind;
 }
 
-/** Pure: the full content of chunk `index` for a given run seed. */
-export function generateChunk(seed: number, index: number): ChunkDef {
+/**
+ * Where machines go. From chunk 5 (about 100 m) the route is planned in blocks of six chunks with two or three
+ * machine chunks in each, never side by side, so there is always an ordinary stretch to recover on. They have
+ * their own random stream: the rest of the route is the same as it was without them.
+ */
+const FIRST_MACHINE_CHUNK = 5;
+const BLOCK = 6;
+const MACHINE_SALT = 0x6d616368;
+const PATTERNS = [[0, 2, 4], [1, 3], [0, 3], [1, 4], [2, 4], [0, 2, 4]];
+/** Beyond this many metres a machine may share its chunk with something else, in one of these tested orders. */
+const COMBOS_FROM = 1000;
+export const COMBOS: [TemplateKind, TemplateKind][] = [
+  ['hammerSwing', 'hurdle'], ['hurdle', 'hammerSwing'], ['hammerSwing', 'jet'], ['jet', 'hurdle'],
+  ['beltBack', 'hurdle'], ['jet', 'beltBack'], ['hammer2', 'hurdle'], ['hammer', 'milk'], ['jet', 'ramp'],
+];
+
+function machinePlan(seed: number, index: number): TemplateKind[] | null {
+  if (index < FIRST_MACHINE_CHUNK) return null;
+  const block = Math.floor((index - FIRST_MACHINE_CHUNK) / BLOCK);
+  const rng = chunkRng(seed ^ MACHINE_SALT, block);
+  // the first two blocks introduce one family after the other
+  const pattern = block < 2 ? PATTERNS[0]! : PATTERNS[Math.floor(rng() * PATTERNS.length)]!;
+  const slot = pattern.indexOf((index - FIRST_MACHINE_CHUNK) % BLOCK);
+  if (slot < 0) return null;
+  let kind: MachineKind | null = null;
+  for (let i = 0; i <= slot; i++) {
+    const at = distanceAt(chunkStart(FIRST_MACHINE_CHUNK + block * BLOCK + pattern[i]!));
+    const newest = Math.max(...MACHINE_KINDS.map((k) => MACHINES[k].from).filter((m) => m <= at));
+    const options = MACHINE_KINDS.filter((k) => MACHINES[k].from <= at && k !== kind)
+      .map((k) => ({ k, w: MACHINES[k].weight * (MACHINES[k].from === newest ? 1.6 : 1) }));
+    let r = rng() * options.reduce((a, o) => a + o.w, 0);
+    kind = (options.find((o) => (r -= o.w) <= 0) ?? options[options.length - 1]!).k;
+    if (block === 0 && i < 2) kind = i === 0 ? 'hammer' : 'beltBack';
+    if (block === 1 && i < 2) kind = i === 0 ? 'jet' : 'beltSide';
+  }
+  if (distanceAt(chunkStart(index)) >= COMBOS_FROM && rng() < 0.4) return [...COMBOS[Math.floor(rng() * COMBOS.length)]!];
+  return [kind!];
+}
+
+/** Pure: the full content of chunk `index` for a given run seed. `only` replaces its obstacles and `depth` its level (obstacle lab, tests). */
+export function generateChunk(seed: number, index: number, only?: TemplateKind[], depth?: number): ChunkDef {
   const rng = chunkRng(seed, index);
   const z0 = chunkStart(index);
   const z1 = z0 - CHUNK_LEN;
   const theme = THEMES[Math.floor(index / 4) % THEMES.length]!;
-  const level = Math.min(1, Math.max(0, (index - 1) / 24));
+  const level = depth ?? Math.min(1, Math.max(0, (index - 1) / 24));
   const chunk: ChunkDef = {
     index, z0, z1, theme, level, templates: [],
     boxes: [], movers: [], cookies: [], hurdles: [], slippery: [], roads: [], checkpoint: null, path: [], decor: [],
+    machines: { hammers: [], belts: [], cannons: [], zones: [] },
+    toys: [],
   };
   // ground, path and fences (chunk 0 also covers the area behind the start)
   const top = index === 0 ? z0 + 1 : z0;
@@ -376,6 +434,9 @@ export function generateChunk(seed: number, index: number): ChunkDef {
     const second = pick(rng, index, remaining, first);
     if (second) kinds.push(second);
   }
+  const plan = only ?? machinePlan(seed, index);
+  if (plan) kinds.splice(0, kinds.length, ...plan);
+  else if (kinds.length > 1 && (machinePlan(seed, index - 1)?.length ?? 0) > 1) kinds.length = 1; // breathe after a combination
   const used = kinds.reduce((a, k) => a + TEMPLATE_LEN[k], 0) + (kinds.length - 1) * 0.5;
   let zt = z0 - REGION_TOP - (REGION_LEN - used) / 2;
   let cookieN = 0;
@@ -388,6 +449,13 @@ export function generateChunk(seed: number, index: number): ChunkDef {
     chunk.hurdles.push(...b.hurdles);
     chunk.slippery.push(...b.slippery);
     chunk.path.push(...b.path);
+    if (b.machine) {
+      chunk.machines.hammers.push(...b.machine.hammers);
+      chunk.machines.belts.push(...b.machine.belts);
+      chunk.machines.cannons.push(...b.machine.cannons);
+      chunk.machines.zones.push(b.machine.zone);
+    }
+    if (b.toys) chunk.toys.push(b.toys);
     if (b.cookie) chunk.cookies.push({ ...b.cookie, id: index * 4 + cookieN++ });
     zt -= TEMPLATE_LEN[kind] + 0.5;
   });
@@ -419,6 +487,7 @@ export function tutorialChunk(seed: number, index: number): ChunkDef {
     templates: ['truck'],
     boxes: plain.boxes.filter((x) => x.name.startsWith(`c${index} `)), // ground, path, fences
     movers: b.movers,
+    toys: b.toys ? [b.toys] : [],
     cookies: [{ x: 0, z: -34, id: index * 4 }],
     hurdles: [], slippery: [], roads: [],
     path: [{ x: 0, z: plain.z0 - 2.4 }, ...b.path, { x: 0, z: plain.z1 - 1 }],

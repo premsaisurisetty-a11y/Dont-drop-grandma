@@ -17,8 +17,9 @@ export function moverPose(def: MoverDef, t: number, trafficScale = 1): { p: Vec3
       };
     }
     case 'sweepX': {
-      const a = t * m.omega + (m.phase ?? 0);
-      return { p: { x: m.amp * Math.sin(a), y: m.y, z: m.z }, q: id, v: { x: m.amp * m.omega * Math.cos(a), y: 0, z: 0 } };
+      const pace = def.toy ? trafficScale : 1; // Story's truck and balls keep one speed
+      const a = t * pace * m.omega + (m.phase ?? 0);
+      return { p: { x: m.amp * Math.sin(a), y: m.y, z: m.z }, q: id, v: { x: m.amp * m.omega * pace * Math.cos(a), y: 0, z: 0 } };
     }
     case 'door': {
       // open → hold → close → hold, smooth-stepped. Doors are closed ~35% of the cycle.

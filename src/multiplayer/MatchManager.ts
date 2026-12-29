@@ -19,7 +19,7 @@ export interface MatchCallbacks {
 const FORWARDED: (keyof GameEvents)[] = [
   'grab', 'release', 'checkpoint', 'impact', 'emergency', 'caught', 'fall', 'failed', 'won',
   'restart', 'knockback', 'dialogue', 'wig', 'surprise', 'tantrum', 'slipperHit', 'cookie', 'runOver',
-  'nearMiss', 'milestone',
+  'nearMiss', 'milestone', 'bonk', 'walloped', 'soaked', 'toy',
 ];
 
 const botName = (slot: number) => `${COLOUR_NAMES[slot]} Bot`;

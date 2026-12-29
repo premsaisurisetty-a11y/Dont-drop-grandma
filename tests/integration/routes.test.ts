@@ -84,7 +84,7 @@ describe('Endless routes: walked with real physics', () => {
   it('the weave forgives late, keyboard-only steering', async () => {
     let weaves = 0;
     let passed = 0;
-    for (const seed of seeds(12)) {
+    for (const seed of seeds(18)) {
       const sim = await endless(seed);
       for (let i = 1; i <= 40; i++) {
         if (!generateChunk(seed, i).templates.includes('slalom')) continue;

@@ -9,12 +9,19 @@ import * as THREE from 'three';
  * the oldest particle makes room. Particles shrink away instead of fading, so there is no blending.
  */
 export const EFFECT_CAP = { full: 80, low: 30 } as const; // per pool
+/** water has a pool of its own, so a soaking never pushes out the dust or the confetti */
+export const WATER_CAP = { full: 150, low: 40 } as const;
 
 const DUST = [0xf3e3c3, 0xe6d2ab];
 const SWEAT = [0x9fdcff, 0xcdeeff];
+const WATER = [0x8fd6ff, 0xc9efff, 0xffffff, 0x58b8f0];
+const STAR = [0xffc93c, 0xfff2c9, 0xf2644f];
 const CRUMB = [0xd99a4e, 0xb87333, 0x6b3f22];
 const BUMP = [0xfff2c9, 0xffc93c, 0xf2644f];
 const CONFETTI = [0xffc93c, 0xf2644f, 0x7b4fa3, 0xcdb4ea, 0x3fae6a, 0xfff7ea];
+
+const POW_TIME = 0.42;
+const DIZZY = 4; // stars per head
 
 const _m = new THREE.Matrix4();
 const _p = new THREE.Vector3();
@@ -28,12 +35,12 @@ class Pool {
   readonly mesh: THREE.InstancedMesh;
   /** live particles are always 0..count-1 */
   count = 0;
-  cap: number = EFFECT_CAP.full;
+  cap: number;
   private next = 0;
   private readonly d: Float32Array; // px py pz vx vy vz size life max gravity drag spin
 
-  constructor(geometry: THREE.BufferGeometry, private flat: boolean) {
-    const n = EFFECT_CAP.full;
+  constructor(geometry: THREE.BufferGeometry, private flat: boolean, n: number = EFFECT_CAP.full) {
+    this.cap = n;
     this.d = new Float32Array(n * 12);
     const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: flat ? THREE.DoubleSide : THREE.FrontSide, toneMapped: false });
     this.mesh = new THREE.InstancedMesh(geometry, mat, n);
@@ -104,6 +111,17 @@ class Pool {
   }
 }
 
+/** A star with `points` rays, flat, facing +Z. */
+function starGeometry(points: number, inner: number): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  for (let i = 0; i < points * 2; i++) {
+    const a = (i / (points * 2)) * Math.PI * 2 + Math.PI / 2;
+    const r = i % 2 ? inner : 1;
+    s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r);
+  }
+  return new THREE.ShapeGeometry(s);
+}
+
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const pick = (list: number[]) => list[(Math.random() * list.length) | 0]!;
 
@@ -111,6 +129,12 @@ export class Effects {
   readonly root = new THREE.Group();
   readonly blobs = new Pool(new THREE.IcosahedronGeometry(1, 1), false);
   readonly flats = new Pool(new THREE.PlaneGeometry(1, 0.6), true);
+  readonly water = new Pool(new THREE.IcosahedronGeometry(1, 1), false, WATER_CAP.full);
+  /** the comic-book star that flashes where something soft hit something softer */
+  readonly pows: { mesh: THREE.Group; t: number; size: number }[] = [];
+  /** little stars going round the head of whoever has just been knocked silly: one draw call for everybody */
+  readonly dizzy: THREE.InstancedMesh;
+  private turn = 0;
   /** the gold ring that says "caught her" */
   readonly ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   private ringT = 0;
@@ -125,16 +149,37 @@ export class Effects {
       new THREE.MeshBasicMaterial({ color: 0xffc93c, transparent: true, depthWrite: false, toneMapped: false }),
     );
     this.ring.visible = false;
-    this.root.add(this.blobs.mesh, this.flats.mesh, this.ring);
+    const front = (color: number) => new THREE.MeshBasicMaterial({ color, toneMapped: false, depthTest: false, transparent: true, side: THREE.DoubleSide });
+    const spikes = starGeometry(9, 0.62);
+    const [edge, fill, core] = [front(0x2b1840), front(0xf2644f), front(0xffc93c)];
+    for (let i = 0; i < 3; i++) {
+      const g = new THREE.Group();
+      for (const [m, s, z] of [[edge, 1.16, 0], [fill, 1, 0.01], [core, 0.62, 0.02]] as const) {
+        const mesh = new THREE.Mesh(spikes, m);
+        mesh.scale.setScalar(s);
+        mesh.position.z = z;
+        mesh.renderOrder = 6 + z * 100;
+        g.add(mesh);
+      }
+      g.visible = false;
+      this.pows.push({ mesh: g, t: 0, size: 1 });
+      this.root.add(g);
+    }
+    this.dizzy = new THREE.InstancedMesh(starGeometry(5, 0.45), new THREE.MeshBasicMaterial({ color: 0xffc93c, side: THREE.DoubleSide, toneMapped: false }), DIZZY * 4);
+    this.dizzy.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.dizzy.frustumCulled = false;
+    this.dizzy.visible = false;
+    this.root.add(this.blobs.mesh, this.flats.mesh, this.water.mesh, this.ring, this.dizzy);
   }
 
   setLow(low: boolean): void {
     this.low = low;
     this.blobs.cap = this.flats.cap = low ? EFFECT_CAP.low : EFFECT_CAP.full;
+    this.water.cap = low ? WATER_CAP.low : WATER_CAP.full;
   }
 
   get active(): number {
-    return this.blobs.count + this.flats.count;
+    return this.blobs.count + this.flats.count + this.water.count;
   }
 
   private n(full: number): number {
@@ -158,6 +203,71 @@ export class Effects {
   /** a tired carrier: one drop off the forehead */
   sweat(x: number, y: number, z: number, side: number): void {
     if (this.n(1)) this.blobs.add(x + side * 0.16, y, z, side * rnd(0.5, 0.9), rnd(1, 1.5), rnd(-0.2, 0.2), 0.042, 0.55, 5.5, 0.5, pick(SWEAT));
+  }
+
+  /** drops thrown up where water lands, mostly back and to the sides of the jet (dx, dz = its direction) */
+  splash(x: number, y: number, z: number, dx: number, dz: number, amount: number): void {
+    for (let i = this.n(amount); i > 0; i--)
+      this.blobs.add(x + rnd(-0.15, 0.15), y + rnd(-0.1, 0.3), z + rnd(-0.15, 0.15), -dx * rnd(0.2, 1.4) - dz * rnd(-1.6, 1.6), rnd(0.8, 2.6), -dz * rnd(0.2, 1.4) + dx * rnd(-1.6, 1.6), rnd(0.035, 0.075), rnd(0.3, 0.5), 8, 0.8, pick(SWEAT));
+  }
+
+  /** BONK: a star that pops up and is gone, with a few sparks. `power` 0..1.6. With reduced motion the star just shows. */
+  pow(x: number, y: number, z: number, power: number): void {
+    const p = this.pows.reduce((a, b) => (a.t <= b.t ? a : b));
+    p.t = POW_TIME;
+    p.size = 0.46 + 0.3 * power;
+    p.mesh.position.set(x, y, z);
+    p.mesh.rotation.z = Math.random() * 0.6 - 0.3;
+    for (let i = this.n(Math.round(5 + 6 * power)); i > 0; i--) {
+      const a = (i / 8) * Math.PI * 2 + rnd(0, 0.6);
+      const v = rnd(2, 3.6) * (0.7 + 0.5 * power);
+      this.blobs.add(x, y, z, Math.cos(a) * v, Math.sin(a) * v * 0.7 + 1.2, rnd(-0.8, 0.8), rnd(0.045, 0.09), rnd(0.35, 0.6), 7, 1.6, pick(STAR));
+    }
+  }
+
+  /** The moment a jet hits somebody: a crown of water, thrown back at the nozzle, up and to both sides. */
+  soak(x: number, y: number, z: number, dx: number, dz: number, power: number): void {
+    for (let i = this.n(Math.round(42 * power)); i > 0; i--) {
+      const side = rnd(-1, 1);
+      const back = rnd(0.2, 1.1);
+      const v = rnd(1.8, 4.2) * (0.7 + 0.35 * power);
+      this.water.add(x + rnd(-0.18, 0.18), y + rnd(-0.35, 0.45), z + rnd(-0.18, 0.18), (-dx * back - dz * side) * v, rnd(1.5, 5) * (0.75 + 0.25 * power), (-dz * back + dx * side) * v, rnd(0.07, 0.19), rnd(0.5, 0.95), 10, 0.7, pick(WATER));
+    }
+  }
+
+  /** while the jet keeps hitting: a steady fan off the body and some of it carrying on behind */
+  spray(x: number, y: number, z: number, dx: number, dz: number, amount: number): void {
+    for (let i = this.n(amount); i > 0; i--) {
+      const side = rnd(-1, 1);
+      const on = Math.random() < 0.35 ? rnd(0.6, 1.6) : -rnd(0.1, 0.8);
+      this.water.add(x + rnd(-0.2, 0.2), y + rnd(-0.3, 0.4), z + rnd(-0.2, 0.2), (dx * on - dz * side) * 2.4, rnd(0.8, 3.2), (dz * on + dx * side) * 2.4, rnd(0.06, 0.14), rnd(0.35, 0.7), 9, 0.8, pick(WATER));
+    }
+  }
+
+  /** somebody wet: a drop now and then */
+  drip(x: number, y: number, z: number): void {
+    if (this.n(1)) this.water.add(x + rnd(-0.24, 0.24), y + rnd(-0.1, 0.3), z + rnd(-0.24, 0.24), rnd(-0.2, 0.2), 0, rnd(-0.2, 0.2), rnd(0.03, 0.05), rnd(0.4, 0.6), 7, 0.3, pick(WATER));
+  }
+
+  /** Stars round these heads (x, y, z of each) for as long as this keeps being called. */
+  setDizzy(heads: readonly { x: number; y: number; z: number }[], dt: number): void {
+    this.dizzy.visible = heads.length > 0;
+    if (!heads.length) return;
+    if (!this.still) this.turn += dt * 5;
+    let k = 0;
+    for (const h of heads.slice(0, 4))
+      for (let i = 0; i < DIZZY; i++) {
+        const a = this.turn + (i / DIZZY) * Math.PI * 2;
+        _q.setFromEuler(_e.set(0, 0, a));
+        this.dizzy.setMatrixAt(k++, _m.compose(_p.set(h.x + Math.cos(a) * 0.36, h.y + Math.sin(a * 2) * 0.05, h.z + Math.sin(a) * 0.36), _q, _s.setScalar(0.1)));
+      }
+    this.dizzy.count = k;
+    this.dizzy.instanceMatrix.needsUpdate = true;
+  }
+
+  /** The stars are flat: turn them to whoever is looking. */
+  face(camera: THREE.Quaternion): void {
+    for (const p of this.pows) if (p.t > 0) p.mesh.quaternion.copy(camera);
   }
 
   cookie(x: number, y: number, z: number): void {
@@ -184,6 +294,15 @@ export class Effects {
   update(dt: number): void {
     this.blobs.update(dt);
     this.flats.update(dt);
+    this.water.update(dt);
+    for (const p of this.pows) {
+      p.t = Math.max(0, p.t - dt);
+      const age = POW_TIME - p.t;
+      // out quickly, a moment to read it, away quickly
+      const s = this.still ? 1 : age < 0.09 ? 0.3 + (0.95 * age) / 0.09 : age < 0.15 ? 1.25 - (0.25 * (age - 0.09)) / 0.06 : Math.min(1, p.t / 0.14);
+      p.mesh.visible = p.t > 0;
+      p.mesh.scale.setScalar(Math.max(0.01, p.size * s));
+    }
     if (this.ringT > 0) {
       this.ringT -= dt;
       const k = this.still ? 0.6 : 1 - Math.max(0, this.ringT) / 0.55;
@@ -196,6 +315,9 @@ export class Effects {
   clear(): void {
     this.blobs.clear();
     this.flats.clear();
+    this.water.clear();
+    for (const p of this.pows) (p.t = 0), (p.mesh.visible = false);
+    this.dizzy.visible = false;
     this.ringT = 0;
     this.ring.visible = false;
   }

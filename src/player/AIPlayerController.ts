@@ -27,6 +27,8 @@ export class AIPlayerController {
   private dreaming = 0;
   private emergencyFor = 0;
   private emergencyDelay = 0;
+  private beltFelt = { x: 0, z: 0 };
+  private lopsidedFor = 0;
 
   constructor(
     private sim: Simulation,
@@ -120,6 +122,16 @@ export class AIPlayerController {
       return inp;
     }
 
+    // The two of us at the same end or on the same side: she leans over and nobody can hold that level, however hard they try.
+    // Put her down for a moment and run round to the opposite corner. Only around the Endless machines: elsewhere the game
+    // is as hard as it was (tests/integration/difficulty.test.ts guards that).
+    const lopsided = sim.players.length === 2 && !!leader.handle && leader.handle !== DIAGONAL[me.handle];
+    this.lopsidedFor = lopsided ? this.lopsidedFor + dt : 0;
+    if (this.lopsidedFor > A.regroup && ((sim.impact.regroup && sim.machineForces.near(sim.chair.translation().z)) || sim.toyForces.near(sim.chair.translation().z))) {
+      inp.grip = true;
+      return inp;
+    }
+
     // the leader is off the chair
     if (!leader.handle) {
       const knockedOff = leader.lastRelease === 'grip' || leader.lastRelease === 'stretch';
@@ -136,7 +148,8 @@ export class AIPlayerController {
     // the leader is pushing but going nowhere (furniture, a closed door): don't wrench the chair round them
     const lv = leader.body.linvel();
     const want = Math.hypot(vx, vz);
-    const got = want > 0.1 ? (lv.x * vx + lv.z * vz) / want : 0;
+    const under = sim.machineForces.beltAt(leader.body.translation()) ?? { x: 0, z: 0 }; // being held back by a belt is not being stuck
+    const got = want > 0.1 ? ((lv.x - under.x) * vx + (lv.z - under.z) * vz) / want : 0;
     this.stuckFor = want > 1 && got < want * 0.25 ? this.stuckFor + dt : 0;
     if (this.stuckFor > A.leaderStuck) {
       vx = lv.x;
@@ -154,7 +167,14 @@ export class AIPlayerController {
     }
     vx += cx;
     vz += cz;
-    if (want < 0.5) vz += this.dodgeTraffic();
+    if (want < 0.5) vz += this.dodgeTraffic() + (this.dodgeHammer() || this.dodgeToy());
+    // on a different belt from the leader: walk against the difference, so the chair isn't pulled in two
+    const belt = sim.machineForces.beltDifference(me, leader);
+    const feel = Math.min(1, dt / A.beltLag);
+    this.beltFelt.x += (belt.x - this.beltFelt.x) * feel;
+    this.beltFelt.z += (belt.z - this.beltFelt.z) * feel;
+    vx += this.beltFelt.x;
+    vz += this.beltFelt.z;
 
     const sp = Math.hypot(vx, vz);
     const leaderSprints = want > T.player.walkSpeed + 0.3;
@@ -188,7 +208,8 @@ export class AIPlayerController {
       if (this.emergencyFor === 0) this.emergencyDelay = A.emergencyReact[0] + sim.rng() * (A.emergencyReact[1] - A.emergencyReact[0]);
       this.emergencyFor += dt;
     } else this.emergencyFor = 0;
-    inp.stabilise = !!seen?.steady || this.emergencyFor > this.emergencyDelay && this.emergencyFor > 0 || (sim.tiltDeg > 10 && this.stabiliseRoll < A.stabiliseChance);
+    inp.stabilise = !!seen?.steady || this.emergencyFor > this.emergencyDelay && this.emergencyFor > 0 || (sim.tiltDeg > 10 && this.stabiliseRoll < A.stabiliseChance)
+      || (this.stabiliseRoll < A.braceChance && sim.machineForces.waterThreat(me.body.translation().z)); // brace before the water hits
     return inp;
   }
 
@@ -208,6 +229,22 @@ export class AIPlayerController {
     const lp = leader.body.translation();
     const mp = this.player.body.translation();
     return [lp.x + (a.x - b.x) * s - mp.x, lp.z + (a.z - b.z) * s - mp.z];
+  }
+
+  /** The leader is waiting but this bot is standing where a hammer is about to come round: ease back out. */
+  private dodgeHammer(): number {
+    const sim = this.sim;
+    const p = this.player.body.translation();
+    if (!sim.machineForces.hammerThreat(p, T.ai.hammerDodge)) return 0;
+    return Math.sign(sim.leader.body.translation().z - p.z) * T.player.walkSpeed * 0.8;
+  }
+
+  /** The leader is waiting but this bot is standing where a toy is about to roll: ease back out. */
+  private dodgeToy(): number {
+    const sim = this.sim;
+    const p = this.player.body.translation();
+    if (!sim.toyForces.threat(p, T.ai.toyDodge)) return 0;
+    return Math.sign(sim.leader.body.translation().z - p.z) * T.player.walkSpeed * 0.8;
   }
 
   /** The leader is waiting but this bot is standing in a lane with something coming: ease back out. */
