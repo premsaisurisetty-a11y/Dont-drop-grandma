@@ -64,7 +64,7 @@ with sync_playwright() as p:
 
     print('# Every variation')
     pg = open_page()
-    check(pg.locator('#obstacle-lab button[data-lab]').count() == len(SINGLE) + len(COMBOS) + 2 + 4 + 5, 'the lab lists all 13 variations, 9 combinations, 2 speeds, 3 presets and the course, and the truck and balls in 3 versions')
+    check(pg.locator('#obstacle-lab button[data-lab]').count() == len(SINGLE) + len(COMBOS) + 2 + 4 + 5 + 1, 'the lab lists all 13 variations, 9 combinations, 2 speeds, 3 presets and the course, the truck and balls in 3 versions, and “again”')
     WANT = {'hammer': {'hammer_base', 'hammer_turret', 'hammer_arm', 'foam_barrier'}, 'swing': {'hammer_gantry', 'hammer_arm'}, 'belt': {'belt_roller', 'belt_rail', 'belt_sign', 'belt_arrow', 'belt_lamp'}, 'jet': {'hydrant_body', 'hydrant_nozzle', 'hydrant_valve', 'hydrant_needle', 'hydrant_lamp', 'water_jet', 'water_splash'}}
     most = (0, 0, '')
     for k in SINGLE + COMBOS:
@@ -187,7 +187,9 @@ with sync_playwright() as p:
     # shapes the graphics card still holds although nothing in the scene uses them (three.js listens for 'dispose' on every shape it has
     # sent there). The plain total depends on what the camera happened to see, so it can't tell a leak from a look to the side.
     MEM = """() => { const r = window.__ddg.renderer, m = r.renderer.info.memory, held = new Set();
-      r.scene.traverse(o => { if (o.geometry && o.geometry._listeners?.dispose?.length) held.add(o.geometry) }); return [m.geometries - held.size, m.textures] }"""
+      r.scene.traverse(o => { if (o.geometry && o.geometry._listeners?.dispose?.length) held.add(o.geometry) });
+      // the belts' 3, 2 and 1 are kept on purpose, on screen or not: three shapes, whenever they are first shown
+      for (const g of r.machines.digits?.values() ?? []) if (g._listeners?.dispose?.length) held.add(g); return [m.geometries - held.size, m.textures] }"""
     def trip():
         for i in range(20, 60, 2): pg.evaluate(JUMP, i); drawn(pg, 1)
         pg.evaluate(JUMP, 1); drawn(pg, 2); return pg.evaluate(MEM)

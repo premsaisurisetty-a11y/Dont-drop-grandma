@@ -24,11 +24,13 @@ export const GROUPS = {
   env: groups(LAYER.ENV, 0xffff),
   obstacle: groups(LAYER.OBSTACLE, 0xffff),
   // Chair and carriers ignore each other: carriers stand inside the handle area.
+  /** stops the chair and nobody else: the air above the rails of a moving bridge */
+  chairOnly: groups(LAYER.ENV, LAYER.CHAIR),
   player: groups(LAYER.PLAYER, LAYER.ENV | LAYER.OBSTACLE | LAYER.PLAYER),
   chair: groups(LAYER.CHAIR, LAYER.ENV | LAYER.OBSTACLE),
   grandma: groups(LAYER.GRANDMA, LAYER.ENV | LAYER.OBSTACLE),
-  groundQuery: groups(0xffff, LAYER.ENV | LAYER.OBSTACLE | LAYER.PLAYER),
-  envQuery: groups(0xffff, LAYER.ENV | LAYER.OBSTACLE),
+  groundQuery: groups(0xffff & ~LAYER.CHAIR, LAYER.ENV | LAYER.OBSTACLE | LAYER.PLAYER),
+  envQuery: groups(0xffff & ~LAYER.CHAIR, LAYER.ENV | LAYER.OBSTACLE),
 } as const;
 
 export { RAPIER };

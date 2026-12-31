@@ -16,6 +16,7 @@ export interface StaticBox {
   color: number;
   collide?: boolean; // default true
   rotX?: number; // radians, for ramps
+  floor?: true; // meant to be walked on: a chair touching it has not bumped into anything
 }
 
 export interface CheckpointDef {

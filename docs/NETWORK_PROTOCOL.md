@@ -1,4 +1,4 @@
-# Network protocol (version 6)
+# Network protocol (version 7)
 
 Host-authoritative peer-to-peer over **Poki Netlib** (WebRTC data channels, `@poki/netlib` 0.0.21).
 The **lobby leader is the host**: it runs the only real `Simulation`. Everyone else mirrors it.
@@ -82,6 +82,34 @@ Measured with four carriers, host's snapshots over 8 s: without a machine 458 by
 | A hit on the host is heard and seen by the guests | PASS |
 | The host leaves: the next one carries on with the same machines at the same moment | PASS |
 | Real internet, over PeerJS, the relay or Netlib | NOT TESTED |
+
+## Endless platforms (version 7, development copy, 29 December 2026)
+- **Why the number went up:** from 150 m on the same seed builds another route, and seesaws and bridges have a state of their own. Versions 6 and 7 refuse each other with the usual sentence.
+- **`pl`** (optional, in `SNAP`): four numbers for every platform within 30 m of the chair: id, angle or position, phase, time in that phase. Guests blend between two snapshots like everything else. Missing when no platform is near.
+- **`fl`** (optional): how long the team has been in the air, for the falling shadow and the pose.
+- **`platform`** (event): `tip`, `charge`, `launch`, `land`, `bell`, `depart`, `arrive`, `splash`, `back`. Sent once by the host.
+- `isSnapshot` refuses numbers that make no sense (too many, not finite, unknown phase).
+- Only the host works out who stands where. A guest's own feet are never simulated.
+- **Host leaves in the middle of a ride or a throw:** the next host starts again at the last checkpoint, on dry land, with the platform afresh, as it already does everywhere else. A handover in mid-air isn't attempted: guests don't hold speeds.
+- **The relay did not change** and need not be deployed again.
+
+Measured with four carriers over 8 s (`snapshotBytes`): nothing near 458 bytes on average (9.2 KB/s to each guest), a seesaw 515 (10.3), a trampoline 520 (10.4), a bridge 500 (10.0), the most for a double seesaw 539 (10.8).
+
+| Tested in pretend time, in Node | Result |
+|---|---|
+| 2, 3 and 4 people, and 2 people with 2 bots, over all three families; guests see what the host has | PASS |
+| Each of the 12 with 100 ms one way and 5% of messages lost | PASS |
+| Joining in the middle of a ride | PASS |
+| A guest vanishes in the middle: a bot takes over, the team arrives | PASS |
+| The host vanishes in the middle: next host, last checkpoint, across | PASS |
+| A drop in the pond: everybody back at the same checkpoint | PASS |
+| Real internet, over PeerJS, the relay or Netlib | NOT TESTED |
+
+**Mistake found on the way:** since version 6 guests drew the toy truck and balls at the pace of the traffic instead of their own, up to 1.8 m from where they were on Easy, Normal and Hard. Hits were right (only the host works them out), so it looked like being hit by nothing. Fixed in `Snapshot.ts` (`paceOf`); `machines-net.test.ts` now compares the positions, failed before and passes now.
+
+## Two small repairs for slow devices (30 December 2026)
+- **The guest's clock never runs backwards.** When snapshots stopped for a moment, a guest drawing 30 pictures a second or fewer jumped back by up to 0.1 s, several times; at 7 or fewer it could flicker between two places after a restart. Now the clock waits instead (`MatchManager.updateClient`, checked at six speeds in `multiplayer.test.ts`).
+- **An invite link takes its place after the first pictures.** It used to join while the game was still loading. The relay gives the place of somebody it hasn't heard for 15 s away, and a very slow machine was still busy: it ended in an empty lobby. `relay.py` failed every time with `--condition contention` and passes now. The relay itself is unchanged.
 
 ## Bad connections, measured (`npm run report:net`, 25 December 2026)
 

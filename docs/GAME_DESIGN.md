@@ -131,6 +131,39 @@ Foam hammers, conveyor belts and water cannons, in Endless only. Story is unchan
 
 **Trying one:** `npm run dev`, then `http://localhost:5173/?obstacle` for a panel with every variation, or `?obstacle=jetSweep`, `?obstacle=hammerSwing+jet`. `?obstacle=course` is a fixed course with all 13. The keys 1, 2, 3 (or A, B, C in the panel) switch the impact and start the same course again from the same moment; `&impact=chaos` starts with C. Add `&autopilot` to watch. None of it is in any public build (`tests/e2e/machines.py` checks all three).
 
+## Platforms on the Endless road (development copy, 29 December 2026)
+
+Giant seesaws, giant trampolines and moving bridges, in Endless only. Story is unchanged: the same 72 runs give the same hash. All three are our own designs (`docs/ASSET_MANIFEST.md`). Definitions: `src/maps/Platforms.ts`; behaviour: `src/sim/PlatformForces.ts`; numbers: `TUNING.platforms`.
+
+| From | Platform |
+|---|---|
+| 0–150 m | none |
+| 150 m | seesaw: straight |
+| 300 m | trampoline: plain |
+| 450 m | moving bridge: straight across the pond |
+| 600 m | long and narrow seesaw, rocker that leans sideways; extra-large and angled trampoline; bridge that swings to the side, lift, two bridges with a stop between them |
+| 850 m | double seesaw, two trampolines in a row |
+| 1,000 m | also two platform sections straight after one another, only in the tested orders `SEQUENCES` |
+
+One in every six sections, sometimes two (20%; half of the time beyond about 1,000 m). A platform never shares its section with a machine, a toy or a crossing.
+
+**Seesaw.** Tips by weight and lever, slowly, with soft ends. The best place to wait is just past the middle. Tipping rocks the chair; steadying more than halves it. A carrier who runs ahead tips it early. The sideways one leans to the heavy side: spread out.
+**Trampoline.** 1.0–1.15 s of warning (0.7 s for the second one), then chair, Grandma and everybody who is on it leave at the same moment with the same speed. **Gravity never changes.** Everybody lands on a padded mat within about 30 cm of its mark, at 2.4 m/s or less. It waits up to 5 s for somebody who isn't holding on, and needs the whole team; one visit is one throw. In the air you can hold Grandma level and steer a little.
+**Moving bridge.** Sets off to fetch you when you are 20 m away, opens its gate, waits until all are aboard, rings, closes, carries you across with a soft start and stop. It waits up to 6 s for a straggler; whoever is left behind or falls into the pond is brought to the team by the ducks in about a second. If Grandma goes in, that is a drop.
+
+**Fairness rules**, all kept by tests:
+- Never in the first 150 m, never on a checkpoint; barriers close the sides; the whole team fits through the entrance.
+- A platform tips her, it doesn't throw her over: what it does to the chair fades between 20° and 42° of tilt.
+- A team that touches no key on a platform keeps Grandma on Easy and Normal.
+- Nothing catapults one person: a throw takes the whole team or nobody.
+- However silly the team is, the chair never hangs up somewhere for good.
+- After a drop the team starts on dry land in front of the platform, and the platform starts afresh.
+- No colour stands alone: bridges have gates that open and an arrow or a bar on the signal, the angled trampoline has an arrow on its fabric, the bed sinks visibly before it throws.
+
+**Tips**, the first two times each: "Walk on together", "Wait here until it tips over", "Everybody onto the middle", "Wait: the bridge is coming", "Everybody right on board". What is about to throw or carry you is said every time: "Here we go! Hold Q", "Hold Q: keep her level!", "Stand still and hold Q". **Grandma** (three lines each, so they don't wear out): "Are we going up or down?", "I CAN FLY!", "Again! Again!", "Is this thing insured?", "Come out, those are the ducks’!".
+
+**Trying one:** `/?obstacle` in `npm run dev`: a list with all 12, team size, difficulty, seed, restart. `/?obstacle=platforms` is a course with all of them. Not in any public build (`tests/e2e/machines.py` and `platforms.py` check).
+
 ### Big words
 One at a time, 1.6 s, never while she is slipping (`src/ui/Cheers.ts`). News (a save) beats trouble (BONK!, NOT AGAIN!), then a moment (THAT WAS CLOSE!, WHO'S DRIVING?), then a place (checkpoint). Praise (PERFECT TIMING!, WHAT A TEAM!) only fills a silence of 2.5 s and doesn't come back for 22 s.
 
@@ -342,6 +375,43 @@ A first version of B dropped her on plain belts on Hard (6 of 12 drops in 12 run
 
 The toy truck and the beach balls were left alone in this pass and were by far the hardest things on the road. They got their own pass a day later:
 
+### Platforms: values and evidence (29 December 2026, Endless only)
+**Simulated players** (`npm run report:platforms`, 6 seeds, 3,888 crossings: 12 platforms × 3 difficulties × 2, 3 and 4 carriers × 6 kinds of player). This says that they can be crossed and how settings compare, not that they are fun. Nobody has played them yet.
+
+| | Across first time | Near-drops | Saved | Dropped | Waiting | Time |
+|---|---|---|---|---|---|---|
+| **All** | 98.6% | 2.6% | 54% | 1.4% | 0.3 s | 11.7 s |
+| Easy / Normal / Hard | 99.7 / 99.0 / 97.2% | 0.3 / 2.5 / 4.9% | 0 / 62 / 53% | 0.3 / 1.0 / 2.8% | 0.3 s | 11.7 s |
+| 2 / 3 / 4 carriers | 98.1 / 98.3 / 99.5% | 3.8 / 3.3 / 0.7% | 56 / 54 / 33% | 1.9 / 1.7 / 0.5% | 0.3 s | 11.5–11.9 s |
+| Expert and careful | 100% | 0% | – | 0% | 0.5–0.8 s | 11.2 s |
+| Average / impatient / clumsy | 98.6 / 98.5 / 98.3% | 2.6 / 2.0 / 3.2% | 53 / 23 / 64% | 1.4 / 1.5 / 1.7% | 0–0.2 s | 10–15 s |
+| Careless (never steadies in time) | 96.5% | 7.7% | 57% | 3.5% | 0.2 s | 10.2 s |
+
+| Platform (324 crossings each) | Near-drops | Dropped | Most tilt, mean (worst) | Time | Waiting | Lands off by, mean (worst) |
+|---|---|---|---|---|---|---|
+| Seesaw / long / sideways / double | 2.2 / 3.1 / 4.3 / 4.9% | 1.9 / 1.5 / 3.4 / 1.9% | 16 / 15 / 18 / 20° (54 / 71 / 45 / 49°) | 9.4–11.5 s | none | – |
+| Trampoline / extra-large / angled / double | 0 / 0.3 / 0.3 / 0.9% | 0.3 / 0 / 0 / 0% | 13 / 14 / 15 / 15° (55 / 46 / 42 / 42°) | 7.1–8.9 s | none | 0.25 / 0.27 / 0.29 / 0.14 m (0.40) |
+| Bridge / sideways / lift / two | 2.2 / 1.5 / 2.5 / 9.0% | 0.3 / 1.5 / 1.9 / 3.7% | 12 / 13 / 17 / 16° (38 / 41 / 34 / 51°) | 13.8–23.6 s | 0.5 / 0.2 / 0.5 / 2.7 s | – |
+
+- **Hardest:** two bridges in a row on Hard (18.5% near-drops, 11.1% drops). It never appears before 600 m; whether it should come later still is a question for people.
+- **Gentlest:** trampolines. They look wild but seldom cost her: people decide whether that is right.
+- Fastest anybody moved 13.3 m/s, fastest the chair turned 10.6 rad/s, difference between two people right after a throw 0.000 m/s. Nobody was ever stuck.
+- Nobody touching a key, 8 runs per case: no emergency on Easy; on Normal one (double seesaw, three carriers); on Hard 11 of 288.
+
+- **Fooling about** (running to the side and jumping with the chair, twice; 288 runs, 216 of them kept as a test). At first 39 never ended. In most of them the scripted player waited on a seesaw it had left, but there were real traps too: the chair could hang on a mat's padding or be shut in between the two barriers of the double seesaw, and, seen while filming, sit astride the rail of a bridge. Now all 288 end, across or dropped: above rails, shut gates and padding there is an invisible wall that stops the chair and nobody else, and the second seesaw's barriers are short.
+
+**What was changed while tuning, and why**
+
+| | First value | Now | Reason |
+|---|---|---|---|
+| Force of a tipping seesaw on the chair | tens of N·m | 2,700 per rad/s (sideways 1,500) | arms hold the chair about ten times stiffer than it balances by itself: nothing was felt |
+| The same with more carriers | – | + 0.7 (seesaw), 0.4 (trampoline), 1.5 (bridge) per carrier over two | four carriers felt nothing, two got everything |
+| Shaking near the edge | always full | fades from 20° to 42° | it could throw her straight out |
+| First one of each family | 1 | 0.6 / 0.7 / 0.6 | a kind first meeting |
+| Extra-large, angled, double trampoline | 1 | 1.5 / 1.5 / 1.4 | no wobble at all in the air |
+| Bridge, sideways force | same as lengthways | 85 against 320 | two carriers who only stood there leaned to 36° |
+| Two platform sections in one block | up to 40% | 20% (50% beyond about 1,000 m) | the route no longer got harder with distance (caught by an existing test) |
+
 ### Toy truck and beach balls (29 December 2026, Endless only)
 They were walls moving at 6–11 m/s: they pushed the chair with unlimited force, had one speed for all difficulties (twice as fast as in Story, because Endless is wider), no marks on the ground, and a hit usually took the very hand that could have saved her. Slowing them down alone hardly helped (drops 23.5 → 22.7% and 21.5 → 24.4% in a trial). Story's own truck and balls are untouched.
 
@@ -390,6 +460,19 @@ Beach balls
 On Normal a full truck hit is an emergency every time; holding Q half a second later saves her every time, doing nothing drops her every time (10 of 10 each, `tests/integration/toys.test.ts`). The perfect player waiting at the line is never touched (it was 28% at the truck).
 **Whole runs** (`report:feel`, 12 runs of 150 s): novice drops Easy 3 → 2, Normal 4 → 2, Hard 6 → 7; too few to call. All ten carrying manoeuvres give the same numbers as before.
 **To compare by hand:** `npm run dev`, `/?obstacle=truck` or `/?obstacle=balls`, keys 4, 5, 6 (original, limited, final).
+
+### A bot left behind the baskets (31 December 2026, Endless only)
+
+A bot that lost its handle while hopping over the baskets stood against their far side for ever: without a handle nothing made a bot jump, and with one
+bot the player can't lift the chair alone. It now hops back. SIMULATED players who step back when nothing moves, 810 runs of up to 1 km (30 routes, three
+levels, three kinds of player, three densities of traffic), one bot:
+
+| | Before | After |
+|---|---|---|
+| Runs that ended there | 73 (9.0%) | 0 |
+| Drops per km | 0.92 | 0.95 |
+
+No number was tuned. Story has the same weakness and is unchanged. Test: `tests/integration/teammates.test.ts`.
 
 ## Jump input (Dec 2026)
 

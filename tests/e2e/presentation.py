@@ -105,11 +105,13 @@ with sync_playwright() as p:
     check(cast['n'] == 4 and cast['blender'] == 4 and cast['y'] > 0.85, f'Grandma is held up by four Blender carriers {cast}')
     pg.focus('#btn-play'); pg.keyboard.press('Enter'); until(pg, "() => window.__ddg.sim.phase === 'playing' && window.__ddg.renderer.stage.actors.length === 0"); drawn(pg)
     check(pg.evaluate("() => window.__ddg.sim.phase === 'playing' && !window.__ddg.renderer.stage.active && window.__ddg.renderer.stage.actors.length === 0 && window.__ddg.renderer.camera.view?.enabled !== true"), 'they leave (and free their skeletons) when the run starts')
+    # Every start picks another route, and the first car or hammer near the start brings its pictures along, once. A leak adds some every
+    # time. So: go back until four counts in a row are the same, which something that leaks never reaches.
     tex = []
-    for _ in range(6):
+    while len(tex) < 16 and not (len(tex) >= 6 and len(set(tex[-4:])) == 1):
         pg.keyboard.press('Escape'); until(pg, AT('screen-pause')); pg.click('#btn-pause-menu'); until(pg, "() => window.__ddg.hud.current === 'screen-title' && window.__ddg.renderer.stage.actors.length === 4"); drawn(pg, 3)
         tex.append(pg.evaluate("() => window.__ddg.renderer.renderer.info.memory.textures")); pg.click('#btn-play'); until(pg, "() => window.__ddg.sim.phase === 'playing'"); drawn(pg)
-    check(tex[-1] <= tex[1] + 8, f'going back to the menu again and again does not pile up GPU textures {tex}')
+    check(len(set(tex[-4:])) == 1, f'going back to the menu again and again does not pile up GPU textures {tex}')
     pg.context.close()
 
     print('# Settings do what they say')

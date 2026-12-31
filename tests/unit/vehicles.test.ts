@@ -23,7 +23,7 @@ import type { MoverDef } from '../../src/maps/GrandmaHouse';
 function allTraffic(): MoverDef[] {
   const out: MoverDef[] = NEIGHBORHOOD_ROADS.flatMap((r) => r.cars);
   for (const seed of [1, 42, 9001, 77, 1234])
-    for (let i = 0; i < 160; i++) out.push(...generateChunk(seed, i).movers.filter((m) => (VEHICLE_MODELS as readonly string[]).includes(m.model)));
+    for (let i = 0; i < 260; i++) out.push(...generateChunk(seed, i).movers.filter((m) => (VEHICLE_MODELS as readonly string[]).includes(m.model)));
   return out;
 }
 

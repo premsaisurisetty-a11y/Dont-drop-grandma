@@ -21,6 +21,10 @@ at about 64 kbps, peaks at −3 dB, no silence at the start. Budget for the whol
 | 2 | Fall: slide whistle, then landing | `fallWhistle`, `smack` | 2 + 3 | 1 s | |
 | 2 | Foam hammer: soft whoomp of a hit, swish as it passes | new | 3 + 3 | 0.4 s | Hits borrow `bonk` today; no swish yet |
 | 2 | Water cannon: pressure building, spray, drip as it stops | new | 2, 1 loop, 2 | 1.4 s, 2 s, 1 s | Borrows `creak`, `release` and `smack` today |
+| 2 | Trampoline: springs being pressed, the throw (a big soft "boing"), landing on a mat | new | 2, 3, 3 | 1 s, 0.5 s, 0.4 s | Borrow `creak`, `jump` and `thud` today |
+| 2 | Seesaw: long wooden creak as it tips, soft knock at the end | new | 3 + 2 | 0.8 s, 0.2 s | Borrow `creak` and `thud` today |
+| 2 | Moving bridge: hand bell, gate, quiet motor | new | 1, 2, 1 loop | 0.5 s, 0.3 s, 3 s | Borrow `step` and `pop` today; no motor yet |
+| 2 | Splash in the duck pond, a quack or two | new | 3 + 3 | 0.6 s, 0.3 s | Splash borrows `smack` today; no quack yet |
 | 3 | Conveyor belt: motor hum, two beeps before it turns | new | 1 loop, 1 | 3 s, 0.6 s | Borrows `horn_bike` for the beeps; no hum yet |
 | 3 | Footsteps: wood, pavement, grass | new | 4 each | 0.15 s | Not in the game yet |
 | 3 | Cookie crunch | `cookie` | 3 | 0.3 s | |

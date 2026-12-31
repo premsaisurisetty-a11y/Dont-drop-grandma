@@ -4,6 +4,7 @@ import { CROSSWALK_HALF_WIDTH, ROAD_HALF_WIDTH } from '../maps/Neighborhood';
 import { roadAhead } from '../sim/Danger';
 import type { Simulation } from '../sim/Simulation';
 import { toysClear } from '../maps/Toys';
+import { FERRY, PLATFORMS, TRAMP, platformTop } from '../maps/Platforms';
 import type { Lesson } from './MachineCoach';
 import { MACHINES, beltState, beltTurnsIn, beltVelocity, cannonState, clearToCross, type MachineFamily } from '../maps/Machines';
 
@@ -47,6 +48,34 @@ function machineTip(sim: Simulation, Q: string, teaches: (family: MachineFamily)
   return h(does('pressure') ? 'Lamp flashing: <b>wait</b>, it is about to spray' : 'Wait for the water to stop');
 }
 
+/** Seesaws, trampolines and moving bridges: what is about to happen, and what helps. */
+function platformTip(sim: Simulation, Q: string, teaches: (lesson: Lesson) => boolean): Hint | null {
+  const c = sim.chairTrack.p;
+  const zone = sim.platforms.zoneAt(c.z, 2.5);
+  if (!zone) return null;
+  const { family } = PLATFORMS[zone.kind];
+  const h = (html: string): Hint => ({ id: `platform-${family}`, html });
+  if (sim.platforms.airborne) return h(`Hold ${Q}: keep her level!`);
+  const here = sim.platforms.list.filter((r) => r.def.zone === zone.name);
+  const on = here.find((r) => platformTop(r.def, r.state.a, c.x, c.z) !== null);
+  const s = on?.state;
+  // what is about to throw or carry you is said every time, the rest only until you know it
+  if (on?.def.type === 'tramp' && s!.phase === TRAMP.charging) return h(`Here we go! Hold ${Q}`);
+  if (on?.def.type === 'ferry' && (s!.phase === FERRY.leaving || s!.phase === FERRY.riding)) return h(`Stand still and hold ${Q}`);
+  if (!teaches(family)) return null;
+  if (family === 'seesaw') {
+    if (zone.kind === 'seesawSide') return h('It tips to the heavy side: keep to the <b>middle</b>');
+    if (!on || on.def.type !== 'seesaw') return h('Walk on <b>together</b>');
+    if (c.z > on.def.z) return h('Up you go, <b>slowly</b>');
+    return s!.a > -0.5 * on.def.max ? h('<b>Wait</b> here until it tips over') : h('<b>Now!</b> Walk down');
+  }
+  if (family === 'trampoline') return here.every((r) => c.z < r.track.p.z - 0.5 || r.state.phase === TRAMP.spent) ? null : h('Everybody onto the <b>middle</b>');
+  const ferry = here.find((r) => r.def.type === 'ferry')!;
+  if (ferry.state.phase === FERRY.arrived) return h('Off you go, <b>together</b>');
+  if (ferry.state.phase !== FERRY.boarding) return h('Wait: the bridge is coming');
+  return h(on ? 'Everybody <b>right on board</b>' : '<b>Now!</b> Walk on board');
+}
+
 /** The first toy trucks and beach balls: when to go. */
 function toyTip(sim: Simulation, touch: boolean, teaches: (lesson: Lesson) => boolean): Hint | null {
   const z = sim.chairTrack.p.z;
@@ -80,7 +109,7 @@ export function currentHint(sim: Simulation, touch: boolean, teaches: (family: L
     const w = sim.handleWorld(q.id);
     return Math.hypot(w.x - p.x, w.z - p.z) > T.player.grabRange + T.player.reach;
   });
-  const back = h('back', 'Run back to a handle!');
+  const back = sim.platforms.leftBehind(me) ? h('back', `Left behind? ${J} into the pond: the ducks bring you over`) : h('back', 'Run back to a handle!');
 
   const t = sim.tutorial;
   if (t) {
@@ -129,7 +158,7 @@ export function currentHint(sim: Simulation, touch: boolean, teaches: (family: L
     if (crossingGap(road, sim.moverTime, sim.trafficScale) >= T.traffic.crossingSeconds) return h('road', '<b>Gap in traffic</b> · Cross together');
     return h('road', '<b>Traffic</b> · Wait behind the line');
   }
-  const tip = machineTip(sim, Q, teaches) ?? toyTip(sim, touch, teaches);
+  const tip = machineTip(sim, Q, teaches) ?? platformTip(sim, Q, teaches) ?? toyTip(sim, touch, teaches);
   if (tip) return tip;
   const pz = me.body.translation().z;
   if (sim.level.hurdles.some((hz) => Math.abs(pz - (hz + 0.25)) < 2.2)) return h('hurdle', `Baskets! ${J} to jump`);

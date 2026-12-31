@@ -32,6 +32,13 @@ What we want to learn, in order:
 - Would you play again? (yes / maybe / no)
 - Overall, 1 to 5?
 
+### Platforms (only for the build that has them)
+Watch before you ask. Start with `/?obstacle=platforms`, then let them play from 150 m on by themselves.
+- Seesaw: do they find the spot to wait without the tip? What do they think tipped it?
+- Trampoline: laugh, fright or shrug? Do they hold Q in the air? Is it too safe?
+- Bridge: do they wait at the gate? Is the ride a rest or boring? The two-stage one takes 24 seconds.
+- Did anybody get stuck, or feel robbed? Note the platform and the second.
+
 ## The four groups
 
 | Group | Who | Setup | Watch for |

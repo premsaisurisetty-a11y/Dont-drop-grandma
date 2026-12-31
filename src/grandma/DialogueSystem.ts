@@ -40,6 +40,12 @@ export type DialogueKey =
   | 'beltForward'
   | 'beltSplit'
   | 'soaked'
+  | 'seesaw'
+  | 'takeOff'
+  | 'touchDown'
+  | 'board'
+  | 'allAboard'
+  | 'duckPond'
   | 'repeatFail';
 
 interface Entry {
@@ -88,6 +94,12 @@ export const DIALOGUE: Record<DialogueKey, Entry> = {
   beltForward: { lines: ['Now THIS is a proper pavement!', 'Wheee! Do not tell my doctor.', 'At last, something that moves!'], priority: 3, cooldown: 14 },
   beltSplit: { lines: ['My left half is leaving!', 'Pick ONE direction, potatoes!', 'I am not a wishbone!'], priority: 3, cooldown: 14 },
   soaked: { lines: ['I already had my bath!', 'My perm! My beautiful perm!', 'I am a grandma, not a geranium!', 'Now my biscuits are soup!'], priority: 4, cooldown: 7 },
+  seesaw: { lines: ['Are we going up or down?', 'I didn’t sign up for gymnastics!', 'Someone get off the other end!'], priority: 3, cooldown: 12 },
+  takeOff: { lines: ['I CAN FLY!', 'Put me down this instant!', 'Where is my parachute?'], priority: 5, cooldown: 1 },
+  touchDown: { lines: ['Again! Again!', 'My stomach is still up there!', 'Tell my doctor NOTHING.'], priority: 5, cooldown: 3 },
+  board: { lines: ['Mind the gap, children!', 'Everybody on? Wipe your feet!'], priority: 3, cooldown: 14 },
+  allAboard: { lines: ['Is this thing insured?', 'Next stop, the bingo hall!', 'Hold on to your teeth!'], priority: 4, cooldown: 4 },
+  duckPond: { lines: ['This is no time for a swim!', 'Come out, those are the ducks’!', 'He has no towel!'], priority: 4, cooldown: 4 },
   repeatFail: { lines: ['Who hired you people?', 'The same one? AGAIN?', 'Shall I carry YOU?'], priority: 4, cooldown: 0 },
   practice: { lines: ['Ooh! I’m sliding!'], priority: 5, cooldown: 0 },
   practiceMiss: { lines: ['Never mind, dear. Again!', 'Nearly! One more time.'], priority: 5, cooldown: 0 },

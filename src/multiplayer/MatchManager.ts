@@ -19,7 +19,7 @@ export interface MatchCallbacks {
 const FORWARDED: (keyof GameEvents)[] = [
   'grab', 'release', 'checkpoint', 'impact', 'emergency', 'caught', 'fall', 'failed', 'won',
   'restart', 'knockback', 'dialogue', 'wig', 'surprise', 'tantrum', 'slipperHit', 'cookie', 'runOver',
-  'nearMiss', 'milestone', 'bonk', 'walloped', 'soaked', 'toy',
+  'nearMiss', 'milestone', 'bonk', 'walloped', 'soaked', 'toy', 'platform',
 ];
 
 const botName = (slot: number) => `${COLOUR_NAMES[slot]} Bot`;
@@ -300,9 +300,11 @@ export class MatchManager {
     if (this.role !== 'client' || n === 0) return 1;
     const latest = this.snaps[n - 1]!;
     const target = latest.rt - NET.interpDelay;
-    this.renderTime = this.renderTime < 0 || Math.abs(this.renderTime + dt - target) > 0.25 ? target : this.renderTime + dt + (target - this.renderTime - dt) * 0.08;
+    const next = this.renderTime < 0 || Math.abs(this.renderTime + dt - target) > 0.25 ? target : this.renderTime + dt + (target - this.renderTime - dt) * 0.08;
+    // The clock may wait, but it never runs backwards: when nothing new arrived for a while, a slow guest used to jump back and forth
+    this.renderTime = Math.max(this.renderTime, Math.min(next, latest.rt));
     let a = this.snaps[0]!;
-    let b = latest;
+    let b = a; // …right after the start: before the first one we have
     for (let i = 0; i < n - 1; i++) {
       if (this.snaps[i]!.rt <= this.renderTime && this.snaps[i + 1]!.rt >= this.renderTime) {
         a = this.snaps[i]!;

@@ -19,6 +19,7 @@ import { SceneryKit, batchStats, buildBatch } from './Scenery';
 import { Atmosphere } from './Atmosphere';
 import { MachineVisuals } from './MachineVisuals';
 import { ToyVisuals } from './ToyVisuals';
+import { PlatformVisuals } from './PlatformVisuals';
 import { DOOR_FRAMES, chunkScenery, storyScenery, storySection, type Placement } from '../maps/Scenery';
 import { makeBall, makeBike, makeLorry, makeCar, makeChair, makeDoor, makeGrandma, makeLamp, makeLooseWig, makePlayer, makeTruck, type GrandmaModel, type PlayerModel } from './Models';
 import { NEIGHBORHOOD, ROAD_HALF_WIDTH, CROSSWALK_HALF_WIDTH } from '../maps/Neighborhood';
@@ -149,6 +150,7 @@ export class Renderer {
   /** hammers, belts and water cannons of the loaded Endless chunks */
   readonly machines: MachineVisuals;
   readonly toys = new ToyVisuals();
+  readonly platforms: PlatformVisuals;
   /** whether the current course was built with the kits */
   private kitScenery = false;
   /** scenery batches / Endless chunks hidden when wholly beyond the fog (cheap distance culling) */
@@ -207,6 +209,7 @@ export class Renderer {
   ) {
     this.kit = new SceneryKit(assets);
     this.machines = new MachineVisuals(assets);
+    this.platforms = new PlatformVisuals(assets);
     this.stage = new MenuStage(assets);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75)); // until applySettings()
@@ -317,6 +320,27 @@ export class Renderer {
       throwGrandma(null, 1.1);
     });
     ev.on('toy', ({ name, power }) => this.toys.leap(name, power, this.still));
+    ev.on('platform', ({ what, playerId }) => {
+      const c = chair();
+      const feet = Math.max(0.05, c.y - 0.9);
+      const flying = this.sim.chair.linvel();
+      if (what === 'launch') {
+        fx.impact(c.x, feet, c.z, 0.55);
+        this.glbGrandma?.animator.jolt(-flying.x, -flying.z, 0.9);
+        this.wigHop = 0.26;
+      } else if (what === 'land') {
+        for (const p of this.players) if (p.root.visible) fx.impact(p.root.position.x, p.root.position.y - 0.7, p.root.position.z, 0.3);
+        this.glbGrandma?.animator.jolt(0.4, -1, 0.75);
+        this.wigHop = 0.18;
+        this.shake(0.3);
+      } else if (what === 'tip' || what === 'depart' || what === 'arrive') this.glbGrandma?.animator.jolt(0, what === 'arrive' ? -1 : 1, 0.35);
+      else if (what === 'splash') {
+        const at = playerId === undefined ? c : this.players[this.sim.players.findIndex((p) => p.id === playerId)]?.root.position;
+        if (!at) return;
+        for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) fx.soak(at.x, -0.3, at.z, x, z, playerId === undefined ? 1.2 : 0.8);
+        if (playerId !== undefined) this.wetFor[this.sim.players.findIndex((p) => p.id === playerId)] = 4;
+      }
+    });
     ev.on('soaked', ({ playerId }) => {
       if (!flair()) return;
       const i = this.sim.players.findIndex((p) => p.id === playerId);
@@ -772,6 +796,7 @@ export class Renderer {
   private buildCourse(): void {
     this.machines.clear();
     this.toys.clear();
+    this.platforms.clear();
     for (const child of [...this.levelRoot.children]) {
       this.levelRoot.remove(child);
       disposeTree(child);
@@ -823,7 +848,7 @@ export class Renderer {
   /** Rebuild after a course switch; add/remove endless chunk meshes as the sim streams them. */
   private syncCourse(): void {
     const sim = this.sim;
-    if (this.builtVersion !== sim.levelVersion || (!this.kitScenery && this.kit.ready) || this.machines.stale) this.buildCourse();
+    if (this.builtVersion !== sim.levelVersion || (!this.kitScenery && this.kit.ready) || this.machines.stale || this.platforms.stale) this.buildCourse();
     if (sim.course !== 'endless') return;
     for (const [idx, chunk] of sim.chunks) if (!this.chunkGroups.has(idx)) this.buildChunk(chunk);
     for (const [idx, group] of this.chunkGroups)
@@ -831,6 +856,7 @@ export class Renderer {
         this.levelRoot.remove(group);
         this.machines.release(idx);
         this.toys.release(idx);
+        this.platforms.release(idx);
         disposeTree(group);
         this.chunkGroups.delete(idx);
         this.cullables = this.cullables.filter((o) => o !== group);
@@ -853,6 +879,8 @@ export class Renderer {
     if (machines) g.add(machines);
     const toys = this.toys.build(c);
     if (toys) g.add(toys);
+    const platforms = this.platforms.build(c);
+    if (platforms) g.add(platforms);
     // scenery outside the fences
     const bark = new THREE.MeshStandardMaterial({ color: 0x87684b });
     const leaves = new THREE.MeshStandardMaterial({ color: c.theme.name === 'Seaside Walk' ? 0x5aa37f : 0x4e9466 });
@@ -1137,6 +1165,7 @@ export class Renderer {
     this.cues.update(dt, sim, this.chair, this.camera);
     this.machines.update(sim.prevMoverTime + (sim.moverTime - sim.prevMoverTime) * alpha, dt, sim, this.effects, this.still);
     this.toys.update(sim.prevMoverTime + (sim.moverTime - sim.prevMoverTime) * alpha, sim);
+    this.platforms.update(alpha, this.t, this.frameDt, sim, this.still);
     this.aftermath(dt);
     this.effects.update(dt);
     this.renderer.info.reset();
@@ -1307,6 +1336,9 @@ export class Renderer {
       const b = Math.hypot(belt.x, belt.z);
       if (b > 0.3 && out.speed > 0.6) out.effort = Math.max(0, Math.min(1, -(rx * belt.x + rz * belt.z) / (b * out.speed))) * Math.min(1, b / 1.2);
     }
+    // standing on a deck that moves is standing still
+    const deck = p.onGround ? this.sim.platforms.deckSpeed(p) : null;
+    if (deck) out.speed = Math.hypot(v.x - deck.x, v.z - deck.z);
     out.vy = v.y;
     out.onGround = p.onGround;
     out.carrying = p.handle !== null;
@@ -1539,7 +1571,7 @@ export class Renderer {
   private cameraSpot(target: THREE.Vector3, lift: number, zoom: number): THREE.Vector3 {
     const f = this.frame;
     const pitch = Math.min(1.3, this.camPitch + f.pitch + lift);
-    const dist = f.dist * zoom;
+    const dist = (f.dist + this.rise * 0.5) * zoom;
     const p = new THREE.Vector3(
       target.x + Math.sin(this.camYaw) * Math.cos(pitch) * dist,
       target.y + Math.sin(pitch) * dist + 0.6 * zoom,
@@ -1559,9 +1591,12 @@ export class Renderer {
   private updateCamera(dt: number): void {
     const pp = this.sim.human.track.p;
     const c = this.sim.chairTrack.p;
-    const target = new THREE.Vector3(pp.x * 0.55 + c.x * 0.45, 1.0, pp.z * 0.55 + c.z * 0.45);
+    // thrown into the air or lifted by a platform: the picture goes up with the chair, softly, and a little further back
+    const high = this.sim.platforms.any ? Math.max(0, c.y - 0.95) : 0;
+    this.rise = high > 0.05 || this.rise > 0.01 ? this.rise + (high - this.rise) * (1 - Math.exp(-dt * (this.still ? 4 : 7))) : 0;
+    const target = new THREE.Vector3(pp.x * 0.55 + c.x * 0.45, 1.0 + this.rise * 0.9, pp.z * 0.55 + c.z * 0.45);
     // walls, shelves, lorries: rise over them if that's enough, otherwise move in front of them
-    const eyes = [{ x: pp.x, y: 1.3, z: pp.z }, { x: c.x, y: 1.7, z: c.z }];
+    const eyes = [{ x: pp.x, y: 1.3 + this.rise, z: pp.z }, { x: c.x, y: 1.7 + this.rise, z: c.z }];
     const want = clearView(eyes, (lift) => this.cameraSpot(target, lift, 1), this.viewBlockers());
     // get out of the way quickly, settle back slowly, so passing things don't make the view pump
     const ease = (cur: number, to: number, closer: boolean) => cur + (to - cur) * (1 - Math.exp(-dt * (closer ? 7 : 1.8)));
@@ -1674,6 +1709,8 @@ export class Renderer {
   })();
   private portraitBg = new THREE.Color(0xffdfae);
   private view = { lift: 0, zoom: 1 };
+  /** m the picture is raised while the team is off the ground */
+  private rise = 0;
   private frame = framing(16 / 9);
   private blockers: Blocker[] = [];
   private blockerKey = '';

@@ -123,6 +123,7 @@ export const TUNING = {
     toyDodge: 1.1, // …where a toy truck or a ball will be within this (s)
     hammerDodge: 0.9, // standing where a foam hammer comes round within this (s) while the leader waits: back off
     braceChance: 0.75, // …of bracing before a water jet hits
+    gateGap: 0.35, // m bots stop short of a closed gate
     grabDelay: 0.35,
     jumpProbe: 0.85,
     mimicJumpLag: 0.08,
@@ -281,6 +282,102 @@ export const TUNING = {
       direct: { from: 0.7, speed: 3, up: 0, stun: 0, stumble: 0.55, gripLoss: 0.18, impulse: 95, slide: 0.46 }, // light and bouncy: nobody is knocked over
       maxImpulse: 230,
     },
+  },
+
+  /**
+   * Endless platforms (src/maps/Platforms.ts, src/sim/PlatformForces.ts): seesaws, trampolines, moving bridges. Sizes are shared
+   * with the Blender models. Evidence: docs/GAME_DESIGN.md ("Platforms"). World gravity is the same everywhere.
+   */
+  platforms: {
+    thick: 0.2, // of every slab people stand on (m)
+    guard: 2.6, // m above rails and padding up to which the chair, and only the chair, is kept in: it can't end up astride them
+    /** how much a platform unsettles the chair, by difficulty (never whether it can be crossed) */
+    scale: { easy: 0.7, normal: 1, hard: 1.25 },
+    crew: { seesaw: 0.7, tramp: 0.4, ferry: 1.5 }, // more arms hold her stiffer: what reaches the chair grows by this for every carrier over two
+    edge: { full: 20, none: 42 }, // degrees of tilt between which the shaking fades out: a platform tips her, it does not throw her over
+    /** …and by kind: the first one of each family is kinder, the last ones are not (1 for the rest) */
+    wild: { seesaw: 0.6, tramp: 0.7, bridge: 0.6, trampBig: 1.5, trampAngled: 1.5, trampDouble: 1.4 },
+    seesaw: {
+      halfWidth: 2,
+      kerb: 0.24, // m: soft edge along both sides
+      lip: 0.02, // m between the low end and the ground at full tilt
+      max: 0.16, // rad (9°): well under the 15° at which Grandma starts to slide
+      maxLong: 0.125,
+      maxShort: 0.165,
+      rest: 0.88, // share of the full tilt it settles at with nobody on it, the near end down
+      past: 0.8, // m past the middle: the best place to wait for it to tip
+      push: 3.4, // rad/s² with the whole team's weight at one end
+      share: 0.6, // of a carrier's weight that acts through the chair they hold
+      damp: 2.4, // 1/s
+      spring: 0.55, // 1/s²: back to rest, only felt when it is (nearly) empty
+      maxSpeed: 0.5, // rad/s
+      buffer: 0.03, // rad before the end of its travel in which it is braked
+      /** she swings along when the plank tips: N·m on the chair for each rad/s (arms hold it ten times stiffer lengthways than she balances) */
+      kick: 2700,
+      kickSide: 1500,
+      kickSteady: 0.45, // share of it left when everybody steadies
+      side: { hx: 2.4, hz: 3.1, ramp: 3.3, height: 0.55, max: 0.17, push: 3.4, damp: 2.6, spring: 3.6, slide: 1.2 },
+    },
+    tramp: {
+      height: 0.42,
+      ramp: 2.1,
+      rampShort: 2,
+      half: 2.4,
+      halfBig: 3,
+      aside: 1.9, // the angled one throws you from this far on one side to this far on the other (m)
+      pad: 0.14,
+      sink: 0.32, // m the bed goes down when it is fully pressed
+      settle: 0.2, // …this share of it under people who only stand there
+      charge: 1.15, // s of warning before it throws
+      chargeBig: 1,
+      chargeAgain: 0.7,
+      up: 9.6, // m/s
+      upBig: 11.4,
+      upShort: 8.8,
+      maxAcross: 8.6, // m/s
+      centre: 1.1, // m/s at most: the pressed bed rolls everybody to its middle
+      walk: 0.35, // share of walking speed left while it is being pressed
+      release: 0.14, // s for the bed to spring back
+      steer: 0.8, // m/s the team can steer in the air
+      wait: 5, // s it waits for a teammate who is not holding on
+      again: 0.8, // s it has to be empty before it can throw again
+      cushion: { end: 2.4, brake: 52, early: 0.12 }, // m/s when feet touch down, m/s² of braking before it
+      /** turning the chair gets at take-off (rad/s), and how much of it for being off the middle; steadying cuts it */
+      spin: 5,
+      spinOff: 3.6,
+      steady: 0.4,
+      upright: 0.42, // in the air arms are less use: share of the self-levelling left…
+      arms: 0.1, // …and of the grip that keeps the chair level with the hands
+      slide: 0.5, // how far Grandma slides on a landing that is 25° askew
+    },
+    ferry: {
+      hx: 2.2,
+      hz: 2.5,
+      top: 0.02,
+      gap: 0.05,
+      aside: 3.9,
+      asideTwo: 2.6,
+      lift: 1.2,
+      slope: 0.2, // rad of the way down from the lift
+      straight: 4.4, // s
+      sideways: 5,
+      sidewaysTwo: 4.8,
+      up: 3.4,
+      call: 20, // m before the bank at which it sets off to fetch you
+      hurry: 1.4, // the empty deck comes this much faster than it carries
+      settle: 0.45, // s everybody has to be aboard…
+      bell: 1.1, // …before the bell, and the s from the bell to leaving
+      pause: 0.8, // s at a stop half way
+      wait: 6, // s it waits for a teammate who is not holding on
+      inside: 0.3, // m from the edge that counts as aboard
+      rail: 0.45, // half height of the rails
+      gate: 0.45, // height of the gates
+      /** N·m on the chair for each m/s² the deck speeds up or brakes, lengthways and sideways */
+      lean: 320,
+      leanSide: 85,
+      leanSteady: 0.4,
+    },
+    pond: { bottom: -1.3, splash: -0.35, back: 0.9, lock: 0.8 }, // m, m, s until a wet carrier is back beside the chair, s before they can grab
   },
 
   /** stumbling: still on your feet and holding on, but the legs do half of what you ask */

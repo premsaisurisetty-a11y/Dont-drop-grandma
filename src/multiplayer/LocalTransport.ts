@@ -13,6 +13,8 @@ interface Wire {
 
 /** Longer than any pause of a tab that is still alive: two games drawn in software on one slow machine can stand still for 3 s. Closing a tab says goodbye at once. */
 const GONE_MS = 6000;
+/** Our own clock check (every 400 ms) came this late: this tab stood still, and what the others said meanwhile is still waiting to be read. */
+const ASLEEP_MS = 2000;
 
 /**
  * Same-machine transport over BroadcastChannel: every tab of the game on this origin can
@@ -31,6 +33,7 @@ export class LocalTransport implements NetworkTransport {
   private bc: BroadcastChannel | null = null;
   private emitter = new Emitter();
   private hb: number | null = null;
+  private lastBeat = 0;
   private bye = () => this.disconnect();
   private openRooms = new Map<string, { count: number; seen: number }>();
 
@@ -67,6 +70,9 @@ export class LocalTransport implements NetworkTransport {
     this.post({ room: this.room, k: 'hb' });
     if (this.leader === this.id) this.post({ room: this.room, k: 'announce', count: this.members.length });
     const now = performance.now();
+    // Whoever was asleep can't say that the others went quiet. A host that did threw out a guest who was just saying hello, and then never noticed the guest leaving.
+    if (now - this.lastBeat > ASLEEP_MS) for (const m of this.members) this.lastSeen.set(m, now);
+    this.lastBeat = now;
     for (const m of [...this.members]) if (m !== this.id && now - (this.lastSeen.get(m) ?? now) > GONE_MS) this.dropMember(m);
   }
 

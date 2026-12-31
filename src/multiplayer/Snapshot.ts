@@ -5,6 +5,7 @@ import type { GrandmaMood, Quat, Vec3 } from '../core/types';
 import type { HandleId } from '../config/tuning';
 import type { SurpriseKind } from '../grandma/GrandmaSurprises';
 import { moverPose } from '../maps/Movers';
+import { platformPose } from '../maps/Platforms';
 
 const HANDLES: HandleId[] = ['FL', 'FR', 'RL', 'RR'];
 const MOODS: GrandmaMood[] = ['CALM', 'HAPPY', 'CONFUSED', 'SCARED', 'ANNOYED', 'ANGRY', 'PANICKING', 'SLEEPING', 'CELEBRATING'];
@@ -12,6 +13,9 @@ const SURPRISES: SurpriseKind[] = ['sneeze', 'shift', 'reach', 'doze', 'look'];
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 const r2 = (x: number) => Math.round(x * 100) / 100;
+const r4 = (x: number) => Math.round(x * 10000) / 10000;
+/** Platforms further along the route than this from the chair stand still, so they are not sent (m). */
+const PLATFORM_RANGE = 30;
 const pose = (p: Vec3, q: Quat) => [r3(p.x), r3(p.y), r3(p.z), r3(q.x), r3(q.y), r3(q.z), r3(q.w)];
 
 /** Host: capture the world for clients. */
@@ -51,6 +55,9 @@ export function takeSnapshot(sim: Simulation): Snapshot {
   };
   const s = sim.surprises.current;
   if (s) snap.sx = [s.phase === 'act' ? 1 : 0, s.dir, r2(s.timer)];
+  const near = sim.platforms.list.filter((r) => Math.abs(r.track.p.z - c.z) < PLATFORM_RANGE);
+  if (near.length) snap.pl = near.flatMap((r) => [r.id, r4(r.state.a), r.state.phase, r2(r.state.t)]);
+  if (sim.platforms.flight) snap.fl = r2(sim.platforms.flight.t);
   if (g.fallen && sim.lastDrop) snap.ld = sim.lastDrop;
   if (g.fallen && g.body) snap.gb = pose(g.body.translation(), g.body.rotation());
   if (sim.wig.body) snap.wb = pose(sim.wig.body.translation(), sim.wig.body.rotation());
@@ -104,8 +111,8 @@ export function applySnapshots(sim: Simulation, a: Snapshot, b: Snapshot): void 
   sim.moverTime = b.mt;
   sim.prevMoverTime = a.mt;
   for (const m of sim.movers) {
-    const pa = moverPose(m.def, a.mt, sim.trafficScale);
-    const pb = moverPose(m.def, b.mt, sim.trafficScale);
+    const pa = moverPose(m.def, a.mt, sim.paceOf(m.def));
+    const pb = moverPose(m.def, b.mt, sim.paceOf(m.def));
     const wrapped = m.def.motion.type === 'traffic' && Math.abs(pa.p.x - pb.p.x) > m.def.motion.length / 2;
     m.track.prevP = wrapped ? pb.p : pa.p;
     m.track.prevQ = pa.q;
@@ -113,6 +120,27 @@ export function applySnapshots(sim: Simulation, a: Snapshot, b: Snapshot): void 
     m.track.q = pb.q;
     m.v = pb.v;
   }
+  // platforms: what the host's look like. The bodies follow too, so that whoever takes over as host starts from the right place
+  for (const r of sim.platforms.list) {
+    const at = (s: Snapshot) => {
+      const i = s.pl ? s.pl.findIndex((v, k) => k % 4 === 0 && v === r.id) : -1;
+      return i < 0 ? null : { a: s.pl![i + 1]!, phase: s.pl![i + 2]!, t: s.pl![i + 3]! };
+    };
+    const [now, was] = [at(b), at(a)];
+    if (!now) continue;
+    const gates = r.state.phase !== now.phase;
+    r.state = now;
+    sim.platforms.place(r);
+    r.prevA = was?.a ?? now.a;
+    const from = platformPose(r.def, r.prevA);
+    const dt = Math.max(0.01, b.rt - a.rt);
+    r.prevV = r.v;
+    r.v = r.def.type === 'ferry' ? { x: (r.track.p.x - from.p.x) / dt, y: (r.track.p.y - from.p.y) / dt, z: (r.track.p.z - from.p.z) / dt } : r.v;
+    r.track.prevP = from.p;
+    r.track.prevQ = from.q;
+    if (gates) sim.platforms.setGates(r);
+  }
+  sim.platforms.flying = b.fl ?? null;
   // grandma + world state
   const g = sim.grandma;
   [g.slip, g.slipX, g.slipZ] = [b.g[0]!, b.g[1]!, b.g[2]!];

@@ -315,7 +315,7 @@ export class MachineVisuals {
       for (const b of barriers) {
         const n = Math.max(1, Math.round((b.half[0] * 2) / 1.2));
         const w = (b.half[0] * 2) / n;
-        for (let i = 0; i < n; i++) at.push(new THREE.Matrix4().makeTranslation(b.pos[0] - b.half[0] + (i + 0.5) * w, 0, b.pos[2]).scale(new THREE.Vector3(w / 1.2, 1, 1)));
+        for (let i = 0; i < n; i++) at.push(new THREE.Matrix4().makeTranslation(b.pos[0] - b.half[0] + (i + 0.5) * w, b.pos[1] - 0.55, b.pos[2]).scale(new THREE.Vector3(w / 1.2, 1, 1)));
       }
       group.add(...this.many('foam_barrier', at));
     }

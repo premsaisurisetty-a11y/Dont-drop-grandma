@@ -22,7 +22,7 @@ The suites themselves are plain scripts and still run on their own; this file on
 import json, os, re, runpy, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SUITES = ['smoke', 'endless', 'multiplayer', 'peerjs', 'relay', 'grandma', 'chair', 'players', 'vehicles', 'environment', 'firsttime', 'presentation', 'robust', 'machines']
+SUITES = ['smoke', 'endless', 'multiplayer', 'peerjs', 'relay', 'grandma', 'chair', 'players', 'vehicles', 'environment', 'firsttime', 'presentation', 'robust', 'machines', 'platforms']
 SUITE_TIMEOUT_S = 20 * 60
 SLOWER = 3  # …times that when a slower machine is asked for
 MAX_CAPTURES = 10  # per run: enough to see a pattern, not enough to fill a disk

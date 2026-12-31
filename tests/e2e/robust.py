@@ -66,15 +66,27 @@ with sync_playwright() as p:
     check(until(pg, "() => window.__ddg.sim.human.handle !== null", 20), 'a tap on GRAB takes hold')
     touch('Start', stick=(90, 640)); touch('Move', stick=(90, 580)); pg.wait_for_timeout(60)
     touch('Start', run=mid('#t-run')); touch('End', run=0); touch('Start', qsteady=mid('#t-steady'))
-    yaw = pg.evaluate(T)['yaw']; touch('Start', view=(250, 300)); touch('Move', view=(200, 300)); pg.wait_for_timeout(300); s = pg.evaluate(T)
+    yaw = pg.evaluate(T)['yaw']; touch('Start', view=(250, 300)); touch('Move', view=(200, 300)); until(pg, f"() => Math.abs(window.__ddg.renderer.camYaw - {yaw}) > 0.05", 10); s = pg.evaluate(T)
     check(s['f'] == 1 and s['sprint'] and s['steady'] and abs(s['yaw'] - yaw) > 0.05, f'walk, run, steady and look round, all at the same time {s}')
     touch('End', view=0); touch('End', qsteady=0)
     check(until(pg, "() => !window.__ddg.touch.stabilise", 5) and pg.evaluate(T)['f'] == 1, f'lifting some fingers leaves the others alone {pg.evaluate(T)}')
     cdp.send('Input.dispatchTouchEvent', {'type': 'touchCancel', 'touchPoints': []}); down.clear(); pg.wait_for_timeout(60); s = pg.evaluate(T)
     check(s['f'] == 0 and not s['sprint'], f'a touch the phone takes away lets go of the stick {s}')
     pg.evaluate("() => { window.__let = []; window.__ddg.sim.events.on('release', (e) => window.__let.push(e)); const b = document.getElementById('t-grab'); for (const k of ['touchstart', 'touchend']) b.addEventListener(k, (e) => window.__let.push(k + ' ' + Math.round(e.timeStamp) + ' seen ' + Math.round(performance.now()))) }")
-    until(pg, "() => window.__ddg.sim.human.handle !== null && window.__ddg.touch.carrying", 20); touch('Start', grab=mid('#t-grab')); touch('End', grab=0); pg.wait_for_timeout(600)
-    let = pg.evaluate('() => window.__let'); check(not any(isinstance(x, dict) and x['reason'] == 'manual' and x['playerId'] == 0 for x in let), f'a stray tap on LET GO does not drop her {let}')
+    # Chrome moves this finger by itself, so a slow page can't keep it down longer: 60 ms are 60 ms. (Sent as two messages, "down" waits for the
+    # page before "up" is sent, and on a slow machine a tap became a long press: 287 ms on GitHub. Letting go after 280 ms was right.)
+    def finger(ms):
+        pg.evaluate('() => { window.__let.length = 0 }'); x, y = mid('#t-grab')
+        cdp.send('Input.synthesizeTapGesture', {'x': x, 'y': y, 'duration': ms, 'gestureSourceType': 'touch'})
+        until(pg, "() => window.__let.some(x => /^touchend/.test(x))", 10); pg.wait_for_timeout(600)
+        pg.evaluate("() => new Promise(done => { let n = 4; const f = () => (n-- > 0 ? requestAnimationFrame(f) : done()); f() })"); seen = pg.evaluate('() => window.__let')
+        at = {x.split()[0]: int(x.split()[1]) for x in seen if isinstance(x, str)}
+        return at.get('touchend', 9999) - at.get('touchstart', 0), any(isinstance(x, dict) and x['reason'] == 'manual' and x['playerId'] == 0 for x in seen), seen
+    HOLDS = "() => window.__ddg.sim.human.handle !== null && window.__ddg.touch.carrying"
+    until(pg, HOLDS, 20); lasted, dropped, seen = finger(1500); check(lasted > 1400 and dropped, f'holding LET GO ({lasted} ms) lets go {seen}')
+    until(pg, "() => window.__ddg.sim.human.regrabLock <= 0 && !window.__ddg.touch.carrying", 10); finger(60); check(until(pg, HOLDS, 20), 'and a tap on GRAB takes hold again')
+    lasted, dropped, seen = finger(60); check(lasted < 150 and not dropped and pg.evaluate(HOLDS), f'a stray tap on LET GO ({lasted} ms) does not drop her {seen}')
+    lasted, dropped, seen = finger(200); check(150 < lasted < 250 and not dropped and pg.evaluate(HOLDS), f'nor does a slow tap ({lasted} ms, letting go takes 280) {seen}')
     before = pg.evaluate("() => { window.__j = 0; const s = window.__ddg.sim, h = s.human, st = s.step.bind(s); s.step = (i) => { const t = h.jumpTimer; const r = st(i); if (h.jumpTimer > t) window.__j++; return r } }")
     until(pg, "() => window.__ddg.sim.human.onGround && window.__ddg.sim.human.jumpTimer <= 0"); touch('Start', jump=mid('#t-jump')); touch('End', jump=0)
     check(until(pg, "() => window.__j === 1", 10), 'a quick tap on JUMP is one jump')

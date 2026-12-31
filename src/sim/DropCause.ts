@@ -12,6 +12,7 @@ export type DropCause =
   | 'collision' // the chair bumped furniture, a wall, a stall…
   | 'lostGrip' // a carrier's grip ran out or the handle was pulled away
   | 'letGo' // a carrier let go on purpose
+  | 'platform' // a seesaw tipped, a landing, a bridge that set off, the duck pond
   | 'belt' // two conveyor belts pulled the carriers apart
   | 'tantrum' // slipper tantrum at max rage
   | 'surprise' // sneeze, shift, reach…
@@ -43,6 +44,7 @@ export const BLAME_WINDOW: Partial<Record<DropCause, number>> = {
   hazard: 2.2,
   lostGrip: 2.5,
   letGo: 2,
+  platform: 1.1,
   belt: 1.2,
   collision: 1.5,
   tantrum: 0.6,
@@ -52,7 +54,7 @@ export const BLAME_WINDOW: Partial<Record<DropCause, number>> = {
 };
 
 /** Most specific first: a lorry that knocks someone off a handle is "traffic", not "lost grip". */
-const ORDER: DropCause[] = ['traffic', 'hazard', 'lostGrip', 'letGo', 'belt', 'tantrum', 'collision', 'surprise', 'jump', 'sprint'];
+const ORDER: DropCause[] = ['traffic', 'hazard', 'lostGrip', 'letGo', 'belt', 'platform', 'tantrum', 'collision', 'surprise', 'jump', 'sprint'];
 
 export class DropTracker {
   private last = new Map<DropCause, { t: number; d: Disturbance }>();

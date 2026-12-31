@@ -31,6 +31,12 @@ export class Cheers {
   constructor(private sim: Simulation, private put: (text: string, ic?: IconName) => void) {
     const touched = () => this.visit && (this.visit.touched = true);
     for (const e of ['knockback', 'bonk', 'walloped', 'soaked', 'emergency'] as (keyof GameEvents)[]) sim.events.on(e, touched);
+    sim.events.on('platform', ({ what }) => {
+      if (sim.impact.flair <= 0) return;
+      if (what === 'launch') this.say('UP WE GO!', 'moment');
+      else if (what === 'land' && sim.tiltDeg < 9 && sim.carriers().length === sim.players.length) this.say('PERFECT LANDING!', 'praise', 'star');
+      else if (what === 'bell') this.say('ALL ABOARD!', 'place', 'friends');
+    });
     sim.events.on('dialogue', ({ key }) => key === 'repeatFail' && this.say('NOT AGAIN!', 'trouble', 'retry'));
     sim.events.on('restart', () => (this.visit = null));
   }

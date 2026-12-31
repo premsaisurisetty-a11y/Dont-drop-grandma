@@ -1,6 +1,6 @@
-// Optimise the Blender environment kits and the Endless obstacle kits for the web:
+// Optimise the Blender environment kits and the Endless obstacle and platform kits for the web:
 //   art/blender/environment/export/<kit>.glb  (written by build_environment.py)
-//   -> src/assets/models/environment/<kit>.glb (what the game ships); the same for obstacles
+//   -> src/assets/models/environment/<kit>.glb (what the game ships); the same for obstacles and platforms
 // gltfpack (MIT, devDependency): vertex quantisation (KHR_mesh_quantization) + Meshopt compression.
 // -kn keeps the named prop nodes, -km keeps the shared DDG_Env* materials. Three.js decodes both
 // extensions with the Meshopt decoder the AssetManager already uses.
@@ -11,10 +11,10 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const bin = join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'gltfpack.cmd' : 'gltfpack');
-const KITS = { environment: ['env_house', 'env_street', 'env_town', 'env_signs'], obstacles: ['hammer', 'conveyor', 'water_cannon'] };
+const KITS = { environment: ['env_house', 'env_street', 'env_town', 'env_signs'], obstacles: ['hammer', 'conveyor', 'water_cannon'], platforms: ['seesaw', 'trampoline', 'moving_bridge'] };
 // The obstacle files share materials (one palette, one sticker sheet, a belt that scrolls), so their texture
 // coordinates must mean the same in each: -vtf keeps them as they are instead of packing them per file.
-const EXTRA = { obstacles: ['-vtf'] };
+const EXTRA = { obstacles: ['-vtf'], platforms: ['-vtf'] };
 for (const [group, kits] of Object.entries(KITS)) {
   const src = join(root, 'art', 'blender', group, 'export');
   const dst = join(root, 'src', 'assets', 'models', group);

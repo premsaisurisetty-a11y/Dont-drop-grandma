@@ -19,10 +19,10 @@ async function endless(seed: number, aiTeammates = 1) {
 }
 
 describe('Endless routes: the layout', () => {
-  it('leaves a way through for the whole team in 1,600 chunks (40 seeds, start to full difficulty)', () => {
+  it('leaves a way through for the whole team in 2,400 chunks (60 seeds, start to full difficulty)', () => {
     const stuck: string[] = [];
     let weaves = 0;
-    for (const seed of seeds(40))
+    for (const seed of seeds(60))
       for (let i = 1; i <= 40; i++) {
         const c = generateChunk(seed, i);
         if (c.templates.includes('slalom')) weaves++;
@@ -45,6 +45,7 @@ describe('Endless routes: the layout', () => {
     for (const seed of seeds(40))
       for (let i = 1; i <= 40; i++) {
         const c = generateChunk(seed, i);
+        if (c.platforms.zones.length) continue; // entrances and exits of platforms: tests/unit/platforms.test.ts
         expect(centreBlocked(c), name(seed, c)).toBe(c.templates.includes('slalom'));
       }
   });
@@ -84,7 +85,7 @@ describe('Endless routes: walked with real physics', () => {
   it('the weave forgives late, keyboard-only steering', async () => {
     let weaves = 0;
     let passed = 0;
-    for (const seed of seeds(18)) {
+    for (const seed of seeds(24)) {
       const sim = await endless(seed);
       for (let i = 1; i <= 40; i++) {
         if (!generateChunk(seed, i).templates.includes('slalom')) continue;

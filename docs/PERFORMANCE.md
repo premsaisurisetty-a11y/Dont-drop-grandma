@@ -1,5 +1,23 @@
 # Performance
 
+## With the platforms (development copy, 29 December 2026)
+
+Same cloud computer without a graphics card, 1280×720, Medium, four carriers, same seed and sections; before and after measured one after the other. **On real laptops and phones: NOT TESTED.**
+
+| | Before | After |
+|---|---|---|
+| Draw calls, Endless sections | 220–268 | 222–257 |
+| Triangles | 95–141k | 103–142k |
+| One step of the simulation | 0.07–0.27 ms | 0.07–0.29 ms |
+| Memory (JavaScript) after clearing up | 25.9–26.5 MB | 26.8–27.5 MB |
+| Everything over the wire, compressed | 5,837 kB | 5,966 kB (+129: three models 111, code 15) |
+| JavaScript, compressed: `dist` / `dist-poki` / `dist-single` | 366 / 338 / 2,713 kB | 381 / 353 / 2,785 kB |
+| On disk: `dist` / `dist-poki` / `dist-single` | 6.89 / 6.79 / 7.14 MB | 7.05 / 6.94 / 7.34 MB |
+| Network, host to each guest | 9.2 KB/s | 9.7–10.8 KB/s beside a platform |
+
+- Busiest platform (all seen in the playground): 177–180 draw calls, 81–102k triangles.
+- Nine trips past all twelve platforms leave the same 116 shapes, 187 textures and 52 programs (`tests/e2e/platforms.py` repeats it).
+
 ## With the Endless machines (28 December 2026)
 
 Same cloud computer without a graphics card, 1280×720, Medium. "Before" is `87307d4`; both were measured one after the other. **On real laptops and phones: NOT TESTED.** Pictures per second here (3–5) mean nothing for players.

@@ -8,7 +8,7 @@ import type { DropInfo } from '../sim/DropCause';
  *
  * Channels: 'reliable' for lobby/control/events, 'unreliable' for inputs and snapshots.
  */
-export const PROTOCOL_VERSION = 6; // 6: the toy truck and the balls of Endless run at another pace on Easy and Normal; 5: Endless machines (the same seed now builds a different route from chunk 5 on); 4: snapshots and inputs on their own unreliable channel over PeerJS; 3: drop causes, surprise phase/direction, near misses, milestones
+export const PROTOCOL_VERSION = 7; // 7: seesaws, trampolines and moving bridges in Endless (other route, their state in the snapshot, the `platform` event); 6: the toy truck and the balls of Endless run at another pace on Easy and Normal; 5: Endless machines (the same seed now builds a different route from chunk 5 on); 4: snapshots and inputs on their own unreliable channel over PeerJS; 3: drop causes, surprise phase/direction, near misses, milestones
 
 export interface LobbySlot {
   kind: 'human' | 'ai';
@@ -79,6 +79,7 @@ function isSnapshot(s: unknown): boolean {
     Array.isArray(s.p) && s.p.length >= 1 && s.p.length <= 4 && s.p.every((p: unknown) => list(p, 11) && int((p as number[])[7], -1, 3)) &&
     Array.isArray(s.ck) && s.ck.length <= 400 && s.ck.every((k: unknown) => num(k)) &&
     (s.gb === undefined || list(s.gb, 7)) && (s.wb === undefined || list(s.wb, 7)) && (s.sx === undefined || list(s.sx, 3)) &&
+    (s.pl === undefined || (Array.isArray(s.pl) && s.pl.length <= 48 && s.pl.length % 4 === 0 && s.pl.every((v: unknown) => num(v)))) && (s.fl === undefined || num(s.fl, 0, 10)) &&
     (s.ld === undefined || isDrop(s.ld))
   );
 }
@@ -96,6 +97,7 @@ const EVENT_NEEDS: Record<string, (p: Bag) => boolean> = {
   milestone: (p) => num(p.distance, 0),
   impact: (p) => num(p.speed, 0),
   emergency: (p) => num(p.window, 0),
+  platform: (p) => text(p.what, 20) && text(p.name, 60) && (p.playerId === undefined || int(p.playerId, 0, 3)) && (p.up === undefined || num(p.up, 0, 50)),
   cookie: (p) => num(p.count, 0) && num(p.total, 0),
 };
 
@@ -147,4 +149,6 @@ export interface Snapshot {
   sx?: number[]; // surprise: acting(0/1) direction(-1/1) seconds left
   ld?: DropInfo; // why Grandma was dropped (while she is down, so late joiners see it too)
   cs: number; // chair speed
+  pl?: number[]; // seesaws, trampolines and bridges near the chair, four numbers each: id, place or angle, phase, seconds in it
+  fl?: number; // the team is in the air after a trampoline: s so far
 }

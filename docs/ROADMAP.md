@@ -6,7 +6,7 @@ Browser 3D co-op physics comedy · TypeScript · Three.js · Rapier · Vite · P
 How to use this file:
 - Work top to bottom. Each milestone has a **Done when** line: don't start the next milestone's big work until it is met.
 - Tick items (`[x]`) in the same commit that lands them.
-- Before ticking anything, run: `npm run verify` (typecheck, unit tests, the three builds and all fourteen browser tests: smoke, endless, machines, multiplayer, peerjs, relay, grandma, chair, players, vehicles, environment, firsttime, presentation, robust).
+- Before ticking anything, run: `npm run verify` (typecheck, unit tests, the three builds and all fifteen browser tests: smoke, endless, machines, platforms, multiplayer, peerjs, relay, grandma, chair, players, vehicles, environment, firsttime, presentation, robust).
 - Tuning numbers go in `src/config/tuning.ts`; gameplay logic stays headless in `src/sim/Simulation.ts` (see `CLAUDE.md`).
 
 ---
@@ -107,6 +107,9 @@ Goal: enough game for 20–40 minutes of story plus endless replay.
 - [x] Credits screen (please check the names and roles)
 
 ### Endless additions
+- [x] Giant seesaws, giant trampolines, moving bridges: 12 variations from 150 m to 1,000 m, Blender models, protocol 7 (**development copy, not in the main folder yet**; `GAME_DESIGN.md`, 29 December 2026)
+- [ ] Play them with people: is the trampoline too safe, are two bridges in a row too long, does everybody see why the seesaw tips?
+- [ ] Own recordings for spring, seesaw, bell and splash (`docs/AUDIO_NEEDS.md`)
 - [x] Foam hammers, conveyor belts, water cannons: 13 variations and 9 tested combinations, Blender models, brought in step by step from 100 m to 1,000 m (`GAME_DESIGN.md`, 28 December 2026)
 - [x] Entertainment pass: three kinds of hammer hit, stumbling, belts that pull apart, splashes, Grandma's reactions, big words, clear difficulties; three presets to compare (28 December 2026)
 - [ ] Choose between B (enhanced) and more or less of it with people: are the machines funny, is the wait clear, is anything unfair? High chaos (C) stays an experiment until then

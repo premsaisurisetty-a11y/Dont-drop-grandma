@@ -1,5 +1,6 @@
 import type { MachineFamily } from '../maps/Machines';
 import type { ToyKind } from '../config/toys';
+import { PLATFORMS, type PlatformFamily } from '../maps/Platforms';
 import { MACHINES } from '../maps/Machines';
 import type { Simulation } from '../sim/Simulation';
 
@@ -10,8 +11,8 @@ export const LESSONS = 2;
  * Remembers which kinds of machine this player has already got past, so the short tips ("Wait for the hammer to
  * pass!") only show the first times. Reads the simulation; the counts live in the saved progress.
  */
-/** What there is to learn about: the three families of machines, the toy truck and the balls. */
-export type Lesson = MachineFamily | ToyKind;
+/** What there is to learn about: the three families of machines, the toy truck and the balls, the three kinds of platforms. */
+export type Lesson = MachineFamily | ToyKind | PlatformFamily;
 
 export class MachineCoach {
   private inside: { name: string; family: Lesson; z1: number } | null = null;
@@ -30,7 +31,8 @@ export class MachineCoach {
       this.save();
     }
     const zone = sim.machineForces.zoneAt(z);
+    const platform = sim.platforms.zoneAt(z);
     const toy = sim.tutorial ? undefined : sim.toyForces.zoneAt(z); // the tutorial has its own words for the truck
-    this.inside = zone ? { name: zone.name, family: MACHINES[zone.kind].family, z1: zone.z1 } : toy ? { name: toy.name, family: toy.what, z1: toy.clear } : null;
+    this.inside = zone ? { name: zone.name, family: MACHINES[zone.kind].family, z1: zone.z1 } : toy ? { name: toy.name, family: toy.what, z1: toy.clear } : platform ? { name: platform.name, family: PLATFORMS[platform.kind].family, z1: platform.z1 } : null;
   }
 }

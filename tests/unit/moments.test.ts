@@ -128,7 +128,7 @@ describe('Endless fairness', () => {
   it('every road gives a gap long enough to cross, soon, on every difficulty', () => {
     let roads = 0;
     let worst = 0;
-    for (let seed = 1; seed <= 40; seed++)
+    for (let seed = 1; seed <= 60; seed++) // more routes than before the platforms came, because those take the place of some roads
       for (let i = 1; i <= 60; i += 1)
         for (const r of generateChunk(seed, i).roads) {
           roads++;

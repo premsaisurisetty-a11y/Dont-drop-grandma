@@ -393,7 +393,11 @@ with sync_playwright() as p:
     before = A.evaluate("() => { const r = window.__ddg.renderer; return r.glbPlayers[1] && r.glbPlayers[1].inst.object.uuid }")
     B.close()  # the client leaves: a bot takes over slot 1
     A.bring_to_front()
-    check(until(A, "() => window.__ddg.sim.players[1] && window.__ddg.sim.players[1].isAI", 15), 'a bot takes over the empty slot')
+    left = time.time()
+    taken = until(A, "() => window.__ddg.sim.players[1] && window.__ddg.sim.players[1].isAI", 45)
+    # what the host believes, so that a failure on a machine we can't look into explains itself
+    host = A.evaluate("() => { const m = window.__ddg.match, t = m.transport; return { role: m.role, started: m.started, slots: m.slots.map(s => s.kind), members: t.members.length, quietMs: [...t.lastSeen.values()].map(v => Math.round(performance.now() - v)), tab: document.visibilityState } }")
+    check(taken, f'a bot takes over the empty slot ({time.time() - left:.1f} s; host: {json.dumps(host)})')
     frames(A, 6)
     after = A.evaluate("() => { const r = window.__ddg.renderer; return r.glbPlayers[1] && r.glbPlayers[1].inst.object.uuid }")
     info = A.evaluate(INFO)

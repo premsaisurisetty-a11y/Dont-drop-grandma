@@ -119,6 +119,9 @@ export class AIPlayerController {
       // join the leader, or grab back on after being knocked off while others still hold her
       const wanted = this.leaderAttachedFor > A.grabDelay || (me.lastRelease !== null && me.lastRelease !== 'manual' && sim.carriers().length > 0);
       if (wanted && d < 0.9 && me.regrabLock <= 0) inp.grip = true;
+      // the baskets are between me and the chair: hop back over them, or I'd stand against the far side for ever (Story stays as it was)
+      if (sim.course === 'endless' && d > 0.9 && me.onGround && this.lowAhead(pos, { x: dx / d, y: 0, z: dz / d }, T.player.radius + 0.35)) inp.jump = true;
+      if (sim.platforms.leftBehind(me) && this.seq % 40 === 0) inp.jump = true; // the chair is across the water: jump in, the ducks bring us over
       return inp;
     }
 
@@ -137,6 +140,12 @@ export class AIPlayerController {
       const knockedOff = leader.lastRelease === 'grip' || leader.lastRelease === 'stretch';
       if (this.aloneFor > (knockedOff ? A.holdForLeader : A.releaseAfterAlone)) inp.grip = true; // put her down
       else inp.stabilise = knockedOff; // hold her steady while they scramble back
+      return inp;
+    }
+
+    // in the air, or on something that carries us: stand still and help to keep her level
+    if (sim.platforms.flight) {
+      inp.stabilise = this.stabiliseRoll < A.braceChance;
       return inp;
     }
 
@@ -175,6 +184,9 @@ export class AIPlayerController {
     this.beltFelt.z += (belt.z - this.beltFelt.z) * feel;
     vx += this.beltFelt.x;
     vz += this.beltFelt.z;
+    // the bridge is not there yet: slow down in front of the gate, and hold back a leader who does not
+    const gate = sim.platforms.gateAhead(me.body.translation()) ?? sim.platforms.gateAhead(sim.chair.translation());
+    if (gate !== null) vz = Math.max(vz, -Math.max(0, gate - A.gateGap) * 2);
 
     const sp = Math.hypot(vx, vz);
     const leaderSprints = want > T.player.walkSpeed + 0.3;
@@ -194,13 +206,9 @@ export class AIPlayerController {
     const v = me.body.linvel();
     const speed = Math.hypot(v.x, v.z);
     const goingOver = want > 0.6 && v.x * goX + v.z * goZ > 0 && !sim.grandma.emergency;
-    if (goingOver && speed > 0.6 && me.onGround) {
+    if (goingOver && speed > 0.6 && me.onGround && !sim.platforms.near(sim.chair.translation().z)) {
       const pos = me.body.translation();
-      const dir = { x: v.x / speed, y: 0, z: v.z / speed };
-      const probe = A.jumpProbe + T.player.radius;
-      const low = sim.world.castRay(new RAPIER.Ray({ x: pos.x, y: 0.2, z: pos.z }, dir), probe, true, undefined, GROUPS.envQuery);
-      const high = sim.world.castRay(new RAPIER.Ray({ x: pos.x, y: 0.9, z: pos.z }, dir), probe + 0.4, true, undefined, GROUPS.envQuery);
-      if (low && !high) inp.jump = true;
+      if (this.lowAhead(pos, { x: v.x / speed, y: 0, z: v.z / speed }, A.jumpProbe + T.player.radius)) inp.jump = true;
     }
 
     // steady with the leader, sometimes on its own when it gets wobbly, and always (a beat late) in an emergency
@@ -209,8 +217,14 @@ export class AIPlayerController {
       this.emergencyFor += dt;
     } else this.emergencyFor = 0;
     inp.stabilise = !!seen?.steady || this.emergencyFor > this.emergencyDelay && this.emergencyFor > 0 || (sim.tiltDeg > 10 && this.stabiliseRoll < A.stabiliseChance)
-      || (this.stabiliseRoll < A.braceChance && sim.machineForces.waterThreat(me.body.translation().z)); // brace before the water hits
+      || (this.stabiliseRoll < A.braceChance && (sim.machineForces.waterThreat(me.body.translation().z) || sim.platforms.brace())); // brace before the water hits
     return inp;
+  }
+
+  /** Something to hop over right ahead: it is there at shin height, and not at chest height. */
+  private lowAhead(at: { x: number; z: number }, dir: { x: number; y: number; z: number }, reach: number): boolean {
+    const hit = (y: number, far: number) => this.sim.world.castRay(new RAPIER.Ray({ x: at.x, y, z: at.z }, dir), far, true, undefined, GROUPS.envQuery);
+    return !!hit(0.2, reach) && !hit(0.9, reach + 0.4);
   }
 
   /** Where this bot should stand relative to the leader (chair square to the route), minus where it is. */

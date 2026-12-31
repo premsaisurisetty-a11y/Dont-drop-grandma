@@ -1,0 +1,3 @@
+#!/bin/sh
+# Turn on once per computer: git config core.hooksPath .githooks
+exec node scripts/check-private.mjs --staged

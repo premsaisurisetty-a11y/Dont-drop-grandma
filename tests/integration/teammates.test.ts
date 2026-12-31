@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { Simulation } from '../../src/sim/Simulation';
 import { emptyInput } from '../../src/core/types';
 import { carrying, mulberry32, run } from '../support/sim';
+import { generateChunk } from '../../src/maps/Endless';
+import { AT } from '../support/machines';
+import { startAt } from '../support/walkers';
 
 /** Largest velocity mismatch between you and any bot, max tilt and min grip during a manoeuvre. */
 function measure(sim: Simulation, seconds: number, f: Parameters<typeof run>[2]) {
@@ -133,4 +136,29 @@ describe('bots work with the player', () => {
     }
     expect(lag).toBeGreaterThan(0.1);
   });
+});
+
+describe('a bot on the far side of the baskets', () => {
+  // It lost its handle on the way over, and the player can't lift the chair alone: without help from the bot the run is over.
+  for (const bots of [1, 3])
+    it(`hops back and takes hold again, ${bots} bot(s)`, async () => {
+      for (const [seed, dx, back] of [[1, 0, 1.6], [2, -0.8, 1.9], [3, 0.9, 2.4], [4, 0.3, 3]] as const) {
+        const sim = await carrying({ aiTeammates: bots, seed });
+        sim.chunkSource = (s, i) => generateChunk(s, i, i === AT ? ['hurdle'] : []);
+        sim.setCourse('endless', seed);
+        sim.start();
+        startAt(sim, AT);
+        run(sim, 1);
+        const z = sim.level.hurdles[0] ?? [...sim.chunks.values()].flatMap((c) => c.hurdles)[0]!;
+        const shift = z + back - sim.chair.translation().z; // the chair right in front of the baskets, everybody in place
+        for (const b of [sim.chair, ...sim.players.map((p) => p.body)]) b.setTranslation({ x: b.translation().x, y: b.translation().y, z: b.translation().z + shift }, true);
+        const bot = sim.players[1]!;
+        sim.release(bot, 'grip');
+        bot.body.setTranslation({ x: dx, y: 0.8, z: z - 0.8 }, true);
+        bot.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        let held = -1;
+        for (let i = 0; i < 10 * 60 && held < 0; i++) (sim.step([emptyInput()]), bot.handle && (held = i / 60));
+        expect(held, `seed ${seed}`).toBeGreaterThan(0);
+      }
+    });
 });

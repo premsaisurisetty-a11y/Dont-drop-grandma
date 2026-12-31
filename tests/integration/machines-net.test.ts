@@ -172,6 +172,9 @@ describe('machines online', () => {
       for (const m of p.sim.movers) {
         const h = host.sim.mover(m.def.name)!;
         expect(moverPose(m.def, 321, p.sim.paceOf(m.def))).toEqual(moverPose(h.def, 321, host.sim.paceOf(h.def)));
+        // and what this guest draws is where the host has it at that clock, not just what the formula says
+        const there = moverPose(h.def, p.sim.moverTime, host.sim.paceOf(h.def)).p;
+        expect(Math.hypot(m.track.p.x - there.x, m.track.p.z - there.z)).toBeLessThan(i === 0 ? 0.3 : 0.001);
       }
     }
   }, 60_000);

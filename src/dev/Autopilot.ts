@@ -6,6 +6,7 @@ import type { Simulation } from '../sim/Simulation';
 import type { PathPoint, WaitRule } from '../maps/Endless';
 import { clearToCross } from '../maps/Machines';
 import { toysClear } from '../maps/Toys';
+import { FERRY, TRAMP } from '../maps/Platforms';
 
 /** Turn an endless-mode wait rule into a check against the live hazard clock. */
 function waitCheck(rule: WaitRule): (sim: Simulation) => boolean {
@@ -42,10 +43,18 @@ function waitCheck(rule: WaitRule): (sim: Simulation) => boolean {
         const zone = sim.machines.zones.find((z) => z.name === rule.zone);
         return !zone || clearToCross(sim.machines, sim.moverTime, sim.machineScale, zone.x, sim.chair.translation().z, zone.z1);
       };
+    case 'platform':
+      return (sim) => {
+        const r = sim.platforms.find(rule.platform);
+        const s = r?.state;
+        // …or we have hopped off its side: then there is nothing to wait for
+        if (rule.until === 'tip') return !s || r!.def.type !== 'seesaw' || s.a < -0.6 * r!.def.max || Math.abs(sim.chair.translation().x - r!.def.x) > r!.def.hx;
+        return !s || s.phase === (rule.until === 'board' ? FERRY.boarding : rule.until === 'arrive' ? FERRY.arrived : TRAMP.spent);
+      };
   }
 }
 
-const toWaypoint = (p: PathPoint): Waypoint => ({ x: p.x, z: p.z, waitFor: p.wait ? waitCheck(p.wait) : undefined, sprint: p.sprint });
+const toWaypoint = (p: PathPoint): Waypoint => ({ x: p.x, z: p.z, waitFor: p.wait ? waitCheck(p.wait) : undefined, sprint: p.sprint, moving: p.wait?.kind === 'platform' && (p.wait.until === 'arrive' || p.wait.until === 'bounce'), past: p.past || (p.wait?.kind === 'platform' && p.wait.until === 'tip') });
 
 interface Waypoint {
   x: number;
@@ -53,6 +62,10 @@ interface Waypoint {
   /** wait here until this returns true, then sprint for `sprint` seconds */
   waitFor?: (sim: Simulation) => boolean;
   sprint?: number;
+  /** a spot on something that moves: once the wait is over we are somewhere else, so go on from there */
+  moving?: boolean;
+  /** anywhere beyond it is as good: wait there instead of walking back */
+  past?: boolean;
 }
 
 const phaseOf = (sim: Simulation, name: string) => {
@@ -182,6 +195,11 @@ export class Autopilot {
         inp.moveX = (spot.x - p.x) / d;
         inp.moveZ = (spot.z - p.z) / d;
       } else inp.grip = me.regrabLock <= 0 && this.seq % 10 === 0;
+      if (sim.platforms.leftBehind(me)) inp.jump = this.seq % 30 === 0; // over the gate: the ducks do the rest
+      return inp;
+    }
+    if (sim.platforms.hold()) {
+      inp.stabilise = sim.tiltDeg > 4 || sim.platforms.brace();
       return inp;
     }
     // when restarted at a checkpoint, skip waypoints behind us
@@ -197,7 +215,7 @@ export class Autopilot {
     let dx = w.x - c.x;
     let dz = w.z - c.z;
     let d = Math.hypot(dx, dz);
-    if (d < 0.5 && wp < route.length - 1) {
+    if ((d < 0.5 || (w.past && c.z < w.z + 0.3) || (w.moving && (w.waitFor?.(sim) ?? true))) && wp < route.length - 1) {
       if (w.waitFor && !w.waitFor(sim)) {
         inp.stabilise = true;
         return inp;
@@ -223,7 +241,7 @@ export class Autopilot {
     // jump hurdles just before my feet reach them
     const p = me.body.translation();
     for (const hz of sim.level.hurdles) if (p.z > hz && p.z - (hz + 0.25) < 0.75 && me.onGround) inp.jump = true;
-    if (sim.tiltDeg > 9 || sim.grandma.emergency || sim.surprises.current || sim.machineForces.waterThreat(c.z)) inp.stabilise = true;
+    if (sim.tiltDeg > 9 || sim.grandma.emergency || sim.surprises.current || sim.platforms.brace() || sim.machineForces.waterThreat(c.z)) inp.stabilise = true;
     return inp;
   }
 }

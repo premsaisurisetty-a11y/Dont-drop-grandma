@@ -18,6 +18,8 @@ Conventions (see docs/ASSET_MANIFEST.md):
 """
 import math
 import os
+import subprocess
+import sys
 import bpy
 import mathutils
 
@@ -238,5 +240,18 @@ def export_glb(root, path, meshopt=False, frame_step=1, animations=True):
 
 
 def save_blend(path):
+    """
+    Save the scene, without anything about this computer. A Blender window writes its file browser's folder (with the Windows user name)
+    into every file, so a second Blender in the background makes a clean copy, which then takes the file's place.
+    """
+    path = os.path.abspath(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=path)
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clean_blend.py")
+    blender = [bpy.app.binary_path, "--background", "--factory-startup", "--python-exit-code", "1", "--python"] if bpy.app.binary_path else [sys.executable]
+    home = "/".join(path.replace("\\", "/").split("/")[-4:-1]) + "/"  # art/blender/<category>/
+    tidy = path + ".clean.tmp"
+    done = subprocess.run([*blender, script, "--", path, tidy, "--home", home], capture_output=True, text=True, errors="replace")
+    if done.returncode or not os.path.exists(tidy):
+        raise RuntimeError("Saved, but NOT cleaned: don't commit " + path + "\n" + (done.stdout + done.stderr)[-1500:])
+    os.replace(tidy, path)

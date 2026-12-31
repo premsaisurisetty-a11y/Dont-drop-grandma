@@ -4,6 +4,8 @@ import { MatchManager } from '../../src/multiplayer/MatchManager';
 import { takeSnapshot, applySnapshots, snapshotBytes } from '../../src/multiplayer/Snapshot';
 import { emptyInput, type PlayerInput } from '../../src/core/types';
 import { MemoryHub, MemoryTransport } from '../support/MemoryTransport';
+import { NetSim } from '../support/NetSim';
+import { room, TICK_MS, type Peer } from '../support/netrun';
 
 const noop = { onLobby: () => {}, onStart: () => {}, onToast: () => {}, onError: () => {} };
 
@@ -279,5 +281,25 @@ describe('new gameplay feedback reaches every player', () => {
     expect(A.sim.tutorial).toBeNull();
     B.sim.beginTutorial(); // a mirroring client must ignore it
     expect(B.sim.tutorial).toBeNull();
+  });
+});
+
+describe('a guest whose connection stops for a moment', () => {
+  it.each([1, 2, 3, 4, 6, 9])('never sees the world run backwards, drawing every %i ticks', async (every) => {
+    const net = new NetSim({ oneWayMs: 60, jitterMs: 40, loss: 0.05 }, 3);
+    const [host, guest] = (await room(net, 2, { course: 'endless', seed: 5 })) as [Peer, Peer];
+    let last = -1;
+    const back: number[] = [];
+    for (let i = 0; i < 60 * 15; i++) {
+      host.sim.step(host.mm.buildInputs({ ...emptyInput(), grip: i === 5, moveZ: i > 60 ? -1 : 0 }));
+      if (i % 180 > 36) host.mm.afterStep(); // 0.6 s of silence every 3 s
+      net.advance(TICK_MS);
+      if (i % every) continue;
+      guest.mm.updateClient(every / 60);
+      if (guest.sim.moverTime < last - 1e-6) back.push(+(last - guest.sim.moverTime).toFixed(3));
+      last = guest.sim.moverTime;
+    }
+    expect(back).toEqual([]);
+    expect(host.sim.moverTime - last).toBeLessThan(0.5); // and it hasn't fallen behind
   });
 });

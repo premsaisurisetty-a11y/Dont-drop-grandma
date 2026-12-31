@@ -181,9 +181,10 @@ with sync_playwright() as p:
     # accidental presses
     until(pg, "() => { const s = window.__ddg.sim; const h = s.standSpot('RL'); s.human.body.setTranslation(h, true); return true }")
     pg.tap('#t-grab'); check(until(pg, CARRY, 20), 'grab by touch')
-    pg.tap('#t-grab'); pg.wait_for_timeout(500)
-    check(pg.evaluate('!!window.__ddg.sim.human.handle'), 'a quick tap on LET GO does not drop the chair')
     c = pg.context.new_cdp_session(pg); b = pg.locator('#t-grab').bounding_box()
+    # 60 ms by Chrome's own finger: pg.tap waits for the page in between, and on a slow machine that makes it a long press
+    c.send('Input.synthesizeTapGesture', {'x': b['x'] + 20, 'y': b['y'] + 20, 'duration': 60, 'gestureSourceType': 'touch'}); pg.wait_for_timeout(500)
+    check(pg.evaluate('!!window.__ddg.sim.human.handle'), 'a quick tap on LET GO does not drop the chair')
     c.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': b['x'] + 20, 'y': b['y'] + 20}]})
     check(until(pg, '!window.__ddg.sim.human.handle', 4), 'holding it lets go')
     c.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})

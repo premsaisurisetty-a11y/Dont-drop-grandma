@@ -406,7 +406,16 @@ async function boot() {
   const inviteCode = poki?.getURLParam?.('room') || params.get('room');
   if (inviteCode) {
     hud.show('screen-online');
-    void enterOnline({ code: inviteCode });
+    // Take the place only once the first pictures are there. The first one can block a very slow device for many seconds, and
+    // the relay gives the place of somebody it doesn't hear for 15 seconds away.
+    let pictures = 0;
+    const join = () => {
+      if (hud.current === 'screen-online' && !match) void enterOnline({ code: inviteCode });
+    };
+    const settled = () => void (++pictures < 3 ? requestAnimationFrame(settled) : join());
+    lobby.status('online-status', `Joining room ${inviteCode.toUpperCase()}…`);
+    if (document.hidden) join();
+    else requestAnimationFrame(settled);
   }
   document.getElementById('t-pause')?.addEventListener('touchstart', (e) => {
     e.preventDefault();
@@ -478,6 +487,15 @@ async function boot() {
   ev.on('nearMiss', ({ what }) => (what === 'hammer' ? audio.play('release') : horn(what, 1))); // a hammer only makes a draught
   ev.on('bonk', () => audio.play('smack', { gain: 0.7 }));
   ev.on('toy', ({ name }) => name.includes('ball') && audio.play('pop'));
+  ev.on('platform', ({ what, playerId }) => {
+    if (what === 'charge' || what === 'tip') audio.play('creak');
+    else if (what === 'launch') audio.play('jump');
+    else if (what === 'land') audio.play('thud', { gain: 0.6 });
+    else if (what === 'bell') audio.play('step');
+    else if (what === 'arrive') audio.play('thud', { gain: 0.35 });
+    else if (what === 'splash') audio.play('smack', { gain: playerId === undefined || playerId === sim.localIndex ? 1 : 0.6 });
+    else if (what === 'back') audio.play('pop');
+  });
   ev.on('soaked', ({ playerId }) => sim.impact.flair > 0 && audio.play('smack', { gain: playerId === sim.localIndex || playerId < 0 ? 0.7 : 0.4 }));
   ev.on('course', () => newRunStarted());
   ev.on('restart', () => {

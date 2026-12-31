@@ -400,11 +400,16 @@ same pose; one action per clip.
    triangle and file-size budgets and materials against the spec), then `npm run build` and the e2e
    scripts (`tests/e2e/grandma.py` checks the Grandma model in every mode). Look at it in game
    (`npm run dev`) next to the fallback (block `*.glb` in DevTools to see the fallback).
-8. **Commit** the `.blend`, the build script and the `.glb` together. Tick the asset below.
+8. **Private paths:** a file saved from a Blender window remembers your Windows folders, your user name included. The build scripts take care of it
+   (`save_blend` cleans what it saves). After saving **by hand**, clean the file yourself:
+   `blender --background --factory-startup --python art/blender/scripts/clean_blend.py -- IN.blend OUT.blend --home art/blender/<category>/`
+   (`compare_blend.py` checks that nothing of the model changed). `npm run check:private` looks through everything Git knows; `npm run verify` and
+   GitHub run it too. To have it run before every commit, once per computer: `git config core.hooksPath .githooks`.
+9. **Commit** the `.blend`, the build script and the `.glb` together. Tick the asset below.
 
 Running a build script:
 - **Blender MCP / Scripting tab:**
-  `DDG_REPO = r"D:\Documents\Don't Drop Grandma\dont-drop-grandma"; exec(open(DDG_REPO + r"\art\blender\props\build_cookie.py").read(), {"DDG_REPO": DDG_REPO})`
+  `DDG_REPO = r"<your folder>\dont-drop-grandma"; exec(open(DDG_REPO + r"\art\blender\props\build_cookie.py").read(), {"DDG_REPO": DDG_REPO})`
 - **Headless:** `blender -b -P art/blender/props/build_cookie.py -- <repo path>`
 
 `reset_scene()` empties the open file (it does not reset preferences or add-ons). It first saves a
@@ -493,3 +498,21 @@ evidence of how real phones or laptops perform, which has not been measured.
 | Toy truck, doors, lamp, beach balls, wig | `Models.ts` | ☐ |
 | Environment: house, street, town (houses, park, market, Bingo Hall), signs | original procedural scenery (fallback) | ✅ `env_house/street/town/signs.glb` (81 props, 18,206 tris, 283 KB / 124 KB gzipped) |
 | Audio | synthesised in `AudioManager` | — |
+
+### Endless platforms ✅ (`src/assets/models/platforms/{seesaw,trampoline,moving_bridge}.glb`, development copy)
+
+Parts again, not whole machines: twelve variations come out of three files. Nodes, sizes and budgets are in
+`src/rendering/PlatformVisuals.ts`; `tests/unit/platforms.test.ts` compares the GLBs with them and with what the physics stands on.
+
+| Kit | Triangles | Shipped size |
+|---|---|---|
+| `seesaw` | 3,781 | 45.6 kB |
+| `trampoline` | 5,432 | 42.5 kB |
+| `moving_bridge` (deck, rails, gates, lift, signal, ducks) | 2,106 | 22.6 kB |
+
+- **No clips in the files:** the plank's angle, the bed's sag and the deck's place come from the simulation.
+- **Materials:** the obstacle atlas and stickers the game already has; no new textures.
+- **Build:** `art/blender/platforms/build_seesaw.py`, `build_trampoline.py`, `build_moving_bridge.py` (Blender 5.3; shared parts in
+  `platform_common.py`), then `npm run optimize:env`. Sources `seesaw.blend`, `trampoline.blend`, `moving_bridge.blend`.
+  `render_platform_previews.py` renders the five pictures in `previews/`.
+- **Fallback:** plain shapes of the same size until a kit has arrived, or if it never does.

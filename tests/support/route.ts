@@ -21,7 +21,7 @@ export interface Obstacle {
 export function walls(chunk: ChunkDef): Obstacle[] {
   const over = new Set(['ramp', 'hurdle', 'grass', 'paving', 'fence']);
   return chunk.boxes
-    .filter((b) => b.collide !== false && !over.has(b.kind))
+    .filter((b) => b.collide !== false && !over.has(b.kind) && !b.floor) // ramps, mats and the bottom of the pond are walked on or below
     .map((b) => ({ x0: b.pos[0] - b.half[0], x1: b.pos[0] + b.half[0], z0: b.pos[2] + b.half[2], z1: b.pos[2] - b.half[2] }));
 }
 

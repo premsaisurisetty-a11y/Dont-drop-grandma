@@ -33,6 +33,8 @@ jobs:
           cache: npm
       - name: Install exactly what package-lock.json lists
         run: npm ci
+      - name: No private paths or keys
+        run: npm run check:private
       - name: TypeScript
         run: npm run typecheck
       - name: Unit and integration tests

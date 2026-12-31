@@ -84,6 +84,8 @@ export type GameEvents = {
   walloped: Record<string, never>;
   /** an Endless toy (its name) hit somebody or the chair and leaps over them; `power` 0.2 a brush … 1 full on */
   toy: { name: string; power: number };
+  /** seesaws, trampolines, moving bridges and the pond: what just happened to one */
+  platform: { what: 'tip' | 'charge' | 'launch' | 'land' | 'bell' | 'depart' | 'arrive' | 'splash' | 'back'; name: string; playerId?: number; up?: number };
   /** a water jet has just caught somebody (-1 = Grandma) */
   soaked: { playerId: number };
   /** a vehicle or a foam hammer just missed the team */

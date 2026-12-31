@@ -4,6 +4,7 @@ import { CROSSWALK_HALF_WIDTH, type Road } from './Neighborhood';
 import { DIFFICULTIES } from '../config/difficulty';
 import { TUNING as T } from '../config/tuning';
 import type { TutorialMarks } from '../sim/Tutorial';
+import { PLATFORMS, PLATFORM_KINDS, buildPlatform, isPlatform, type PlatformDef, type PlatformKind, type PlatformZone, type Pond } from './Platforms';
 import { MACHINES, MACHINE_KINDS, buildMachine, isMachine, type MachineKind, type MachineSet, type MachineZone } from './Machines';
 
 /**
@@ -24,7 +25,7 @@ export const LOOK_AHEAD = 3; // chunks kept loaded in front of the chair
 export const LOOK_BEHIND = 1;
 export const ENDLESS_LIVES = 3; // drops allowed before the run is over
 
-export type TemplateKind = 'hurdle' | 'truck' | 'balls' | 'lamp' | 'milk' | 'doors' | 'ramp' | 'road' | 'slalom' | MachineKind;
+export type TemplateKind = 'hurdle' | 'truck' | 'balls' | 'lamp' | 'milk' | 'doors' | 'ramp' | 'road' | 'slalom' | MachineKind | PlatformKind;
 
 export type WaitRule =
   | { kind: 'sweep'; mover: string; min: number } // a sweeping hazard is far away and moving further
@@ -32,7 +33,8 @@ export type WaitRule =
   | { kind: 'doors'; mover: string; period: number; phase: number }
   | { kind: 'road'; road: string }
   | { kind: 'toys'; zone: string } // toy truck and balls: the same promise
-  | { kind: 'machine'; zone: string }; // hammers and water cannons: the whole team would get through untouched
+  | { kind: 'machine'; zone: string } // hammers and water cannons: the whole team would get through untouched
+  | { kind: 'platform'; platform: string; until: 'tip' | 'board' | 'arrive' | 'bounce' }; // seesaws, trampolines and moving bridges
 
 /** A point on the suggested line through the chunk (used by the autopilot and tests). */
 export interface PathPoint {
@@ -40,6 +42,8 @@ export interface PathPoint {
   z: number;
   wait?: WaitRule;
   sprint?: number;
+  /** no need to step on it exactly: beyond it counts */
+  past?: boolean;
 }
 
 export interface ChunkDef {
@@ -57,6 +61,7 @@ export interface ChunkDef {
   roads: Road[];
   machines: MachineSet & { zones: MachineZone[] };
   toys: ToyZone[];
+  platforms: { defs: PlatformDef[]; ponds: Pond[]; zones: PlatformZone[] };
   checkpoint: CheckpointDef | null;
   path: PathPoint[];
   decor: { x: number; z: number; kind: 'tree' | 'bush' | 'lamp-post'; scale: number }[];
@@ -128,6 +133,7 @@ export const TEMPLATE_LEN: Record<TemplateKind, number> = {
   road: 11.5,
   slalom: 12,
   ...(Object.fromEntries(MACHINE_KINDS.map((k) => [k, MACHINES[k].length])) as Record<MachineKind, number>),
+  ...(Object.fromEntries(PLATFORM_KINDS.map((k) => [k, PLATFORMS[k].length])) as Record<PlatformKind, number>),
 };
 
 const REGION_TOP = 5; // keep the first 5 m of a chunk clear for the checkpoint respawn
@@ -143,6 +149,7 @@ interface Built {
   cookie: { x: number; z: number } | null;
   machine?: MachineSet & { zone: MachineZone };
   toys?: ToyZone | null;
+  platform?: { defs: PlatformDef[]; ponds: Pond[]; zone: PlatformZone };
 }
 
 /** One obstacle template, laid out from `zt` (its top edge) downwards. */
@@ -150,6 +157,10 @@ function buildTemplate(kind: TemplateKind, zt: number, id: string, level: number
   if (isMachine(kind)) {
     const m = buildMachine(kind, zt, id, level, rng);
     return { boxes: m.boxes, movers: [], hurdles: [], slippery: [], roads: [], path: m.path, cookie: m.cookie, machine: m };
+  }
+  if (isPlatform(kind)) {
+    const p = buildPlatform(kind, zt, id, rng);
+    return { boxes: p.boxes, movers: [], hurdles: [], slippery: [], roads: [], path: p.path, cookie: p.cookie, platform: p };
   }
   const out: Built = { boxes: [], movers: [], hurdles: [], slippery: [], roads: [], path: [], cookie: null };
   const side = rng() < 0.5 ? -1 : 1;
@@ -377,6 +388,58 @@ function machinePlan(seed: number, index: number): TemplateKind[] | null {
   return [kind!];
 }
 
+/**
+ * Where platforms go: one section in every block of six chunks from 150 m on (up to two from 600 m), always in a chunk the machine
+ * plan leaves alone and with their own random stream, so machines and everything else stay where they were.
+ * They come one family at a time: the seesaw, then the trampoline, then the bridge, then their harder versions.
+ */
+const PLATFORM_SALT = 0x706c6174;
+const PLATFORM_FROM = [150, 300, 450];
+const FAMILIES = ['seesaw', 'trampoline', 'bridge'] as const;
+/** Beyond this many metres two of them may follow one another directly (a checkpoint in between), in one of these orders. */
+export const SEQUENCES: [PlatformKind, PlatformKind][] = [
+  ['seesaw', 'trampBig'], ['bridge', 'seesawDouble'], ['trampAngled', 'bridgeSide'], ['seesawSide', 'trampDouble'],
+  ['bridgeLift', 'seesawLong'], ['trampBig', 'bridgeTwo'], ['bridgeSide', 'seesawSide'], ['trampDouble', 'bridge'],
+];
+/** The metres in which only the newest thing is on offer. */
+const DOUBLES = { from: 850, to: 1000 };
+
+export function platformPlan(seed: number, index: number): PlatformKind | null {
+  const start = index - FIRST_MACHINE_CHUNK;
+  if (start < 0) return null;
+  const block = Math.floor(start / BLOCK);
+  const at = (slot: number) => FIRST_MACHINE_CHUNK + block * BLOCK + slot;
+  const metres = (slot: number) => distanceAt(chunkStart(at(slot)));
+  const rng = chunkRng(seed ^ PLATFORM_SALT, block);
+  // from 600 m on the last place stays free, so that two sections only follow one another where that is meant (SEQUENCES)
+  const free = [0, 1, 2, 3, 4, 5].filter((s) => (block < 3 || s < 5) && metres(s) >= (PLATFORM_FROM[block] ?? 600) && !machinePlan(seed, at(s)));
+  if (!free.length) return null;
+  const pickOf = <X>(list: X[]): X => list[Math.floor(rng() * list.length)]!;
+  if (block < 3) return at(pickOf(free)) === index ? (['seesaw', 'tramp', 'bridge'] as const)[block]! : null;
+  if (metres(0) >= DOUBLES.to) {
+    const pairs = free.filter((s) => free.includes(s + 1));
+    if (pairs.length && rng() < 0.5) {
+      const s = pickOf(pairs);
+      const both = pickOf(SEQUENCES);
+      return at(s) === index ? both[0] : at(s + 1) === index ? both[1] : null;
+    }
+  }
+  // up to two sections as far apart as the block allows, of two different families that take turns
+  const [first, last] = [free[0]!, free[free.length - 1]!];
+  // three machines in this block already: then one is enough, and otherwise two are the exception: ordinary stretches are where people recover
+  const machines = [0, 1, 2, 3, 4, 5].filter((s) => machinePlan(seed, at(s))).length;
+  const slots = machines < 3 && last - first > 1 && rng() < (metres(0) >= DOUBLES.to - 30 ? 0.5 : 0.2) ? [first, last] : [pickOf(free)];
+  let answer: PlatformKind | null = null;
+  slots.forEach((s, i) => {
+    const m = metres(s);
+    const doubles = m >= DOUBLES.from && m < DOUBLES.to;
+    const family = FAMILIES[(block + i) % 3]!;
+    const kind = doubles ? i % 2 ? 'trampDouble' : 'seesawDouble' : pickOf(PLATFORM_KINDS.filter((k) => PLATFORMS[k].family === family && PLATFORMS[k].from <= m && PLATFORMS[k].from >= Math.min(600, m)));
+    if (at(s) === index) answer = kind;
+  });
+  return answer;
+}
+
 /** Pure: the full content of chunk `index` for a given run seed. `only` replaces its obstacles and `depth` its level (obstacle lab, tests). */
 export function generateChunk(seed: number, index: number, only?: TemplateKind[], depth?: number): ChunkDef {
   const rng = chunkRng(seed, index);
@@ -389,6 +452,7 @@ export function generateChunk(seed: number, index: number, only?: TemplateKind[]
     boxes: [], movers: [], cookies: [], hurdles: [], slippery: [], roads: [], checkpoint: null, path: [], decor: [],
     machines: { hammers: [], belts: [], cannons: [], zones: [] },
     toys: [],
+    platforms: { defs: [], ponds: [], zones: [] },
   };
   // ground, path and fences (chunk 0 also covers the area behind the start)
   const top = index === 0 ? z0 + 1 : z0;
@@ -434,7 +498,8 @@ export function generateChunk(seed: number, index: number, only?: TemplateKind[]
     const second = pick(rng, index, remaining, first);
     if (second) kinds.push(second);
   }
-  const plan = only ?? machinePlan(seed, index);
+  const platform = only ? null : platformPlan(seed, index);
+  const plan = only ?? (platform ? [platform] : machinePlan(seed, index));
   if (plan) kinds.splice(0, kinds.length, ...plan);
   else if (kinds.length > 1 && (machinePlan(seed, index - 1)?.length ?? 0) > 1) kinds.length = 1; // breathe after a combination
   const used = kinds.reduce((a, k) => a + TEMPLATE_LEN[k], 0) + (kinds.length - 1) * 0.5;
@@ -455,13 +520,42 @@ export function generateChunk(seed: number, index: number, only?: TemplateKind[]
       chunk.machines.cannons.push(...b.machine.cannons);
       chunk.machines.zones.push(b.machine.zone);
     }
+    if (b.platform) {
+      chunk.platforms.defs.push(...b.platform.defs);
+      chunk.platforms.ponds.push(...b.platform.ponds);
+      chunk.platforms.zones.push(b.platform.zone);
+    }
     if (b.toys) chunk.toys.push(b.toys);
     if (b.cookie) chunk.cookies.push({ ...b.cookie, id: index * 4 + cookieN++ });
     zt -= TEMPLATE_LEN[kind] + 0.5;
   });
   chunk.templates = kinds;
+  digPonds(chunk);
   chunk.path.push({ x: 0, z: z1 - 1 });
   return chunk;
+}
+
+/** Cut the ground and the path open where there is water, between the fences; the bottom keeps anything from falling for ever. */
+function digPonds(c: ChunkDef): void {
+  for (const pond of c.platforms.ponds) {
+    const [mid, half] = [(pond.z0 + pond.z1) / 2, (pond.z0 - pond.z1) / 2];
+    const cut: StaticBox[] = [];
+    for (const b of c.boxes) {
+      const [near, far] = [b.pos[2] + b.half[2], b.pos[2] - b.half[2]];
+      if ((b.kind !== 'grass' && b.kind !== 'paving') || near <= pond.z0 || far >= pond.z1) {
+        cut.push(b);
+        continue;
+      }
+      const piece = (name: string, x: number, hx: number, z0: number, z1: number): StaticBox => ({ ...b, name: `${b.name}${name}`, pos: [x, b.pos[1], (z0 + z1) / 2], half: [hx, b.half[1], (z0 - z1) / 2] });
+      cut.push(piece('', b.pos[0], b.half[0], near, pond.z0), piece(' beyond', b.pos[0], b.half[0], pond.z1, far));
+      if (b.kind === 'grass') {
+        const w = (b.half[0] - ENDLESS_HALF) / 2;
+        for (const s of [-1, 1]) cut.push(piece(` bank ${s}`, s * (ENDLESS_HALF + w), w, pond.z0, pond.z1));
+      }
+    }
+    cut.push({ name: `c${c.index} pond bed`, kind: 'machine', floor: true, pos: [0, T.platforms.pond.bottom - 0.25, mid], half: [ENDLESS_HALF, 0.25, half], color: 0x3d6f94 });
+    c.boxes = cut;
+  }
 }
 
 /**

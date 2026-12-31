@@ -32,6 +32,7 @@ import { DropTracker, type DropInfo } from './DropCause';
 import { Tutorial } from './Tutorial';
 import { MachineForces } from './MachineForces';
 import { ToyForces } from './ToyForces';
+import { PlatformForces } from './PlatformForces';
 import type { ToyZone } from '../maps/Toys';
 import type { MachineSet, MachineZone } from '../maps/Machines';
 
@@ -180,6 +181,8 @@ export class Simulation {
   /** Endless: the lanes of the toy trucks and beach balls that are loaded. */
   toyZones: ToyZone[] = [];
   readonly toyForces = new ToyForces(this);
+  /** Endless: seesaws, trampolines and moving bridges. Their state depends on who stands on them, so it lives here and in the snapshots. */
+  readonly platforms = new PlatformForces(this);
   /** Development only (src/dev/ObstacleLab.ts): lays out Endless chunks itself instead of the generator. */
   chunkSource: ((seed: number, index: number) => ChunkDef) | null = null;
   private seenCheckpoints = new Set<number>();
@@ -341,6 +344,7 @@ export class Simulation {
       for (const p of added) {
         const order: HandleId[] = ['RL', 'FR', 'RR', 'FL'];
         const spot = this.standSpot(order[p.id]!);
+        spot.y += this.platforms.floorUnderChair();
         p.body.setTranslation(spot, true);
         p.track.p = copyV(spot);
         p.track.prevP = copyV(spot);
@@ -369,6 +373,9 @@ export class Simulation {
     this.machineForces.reset();
     this.toyZones = [];
     this.toyForces.reset();
+    this.platforms.reset();
+    this.platforms.ponds = [];
+    this.platforms.zones = [];
     for (const idx of [...this.chunkBodies.keys()]) this.removeContent(idx);
     this.chunks.clear();
     this.seenCheckpoints.clear();
@@ -421,6 +428,7 @@ export class Simulation {
       const c = this.chunkFor(idx);
       this.chunks.set(idx, c);
       this.addContent(idx, c.boxes, c.movers);
+      if (c.platforms.defs.length) this.chunkBodies.get(idx)!.push(...this.platforms.add(idx, c.platforms.defs));
       for (const k of c.cookies) this.cookies.push({ ...k, taken: false, chunk: idx });
       changed = true;
     }
@@ -445,6 +453,8 @@ export class Simulation {
       this.level.roads = loaded.flatMap((c) => c.roads);
       const m = loaded.map((c) => c.machines);
       this.toyZones = [...this.chunks.values()].flatMap((c) => c.toys);
+      this.platforms.ponds = loaded.flatMap((c) => c.platforms.ponds);
+      this.platforms.zones = loaded.flatMap((c) => c.platforms.zones);
       this.machines = { hammers: m.flatMap((c) => c.hammers), belts: m.flatMap((c) => c.belts), cannons: m.flatMap((c) => c.cannons), zones: m.flatMap((c) => c.zones) };
     }
   }
@@ -462,7 +472,7 @@ export class Simulation {
         RAPIER.ColliderDesc.cuboid(...b.half).setCollisionGroups(GROUPS.env).setFriction(b.kind === 'floor' || b.kind === 'grass' ? 0.9 : 0.4),
         body,
       );
-      this.envColliders.set(c.handle, b.kind === 'grass' ? 'floor' : b.name);
+      this.envColliders.set(c.handle, b.kind === 'grass' || b.floor ? 'floor' : b.name);
       bodies.push(body);
     }
     for (const def of movers) {
@@ -478,6 +488,7 @@ export class Simulation {
   }
 
   private removeContent(tag: number): void {
+    this.platforms.remove(tag);
     for (const body of this.chunkBodies.get(tag) ?? []) {
       for (let i = 0; i < body.numColliders(); i++) this.envColliders.delete(body.collider(i).handle);
       this.world.removeRigidBody(body);
@@ -645,7 +656,8 @@ export class Simulation {
       if (reason === 'grip' || reason === 'stretch') {
         // a handle torn away because the chair just hit something: the bump is the reason, not the hand
         const why = this.causes.current(this.realTime);
-        if (why.cause === 'collision') this.causes.note('collision', this.realTime, { what: why.what });
+        if (why.what === 'pond') this.notePlatform('pond', p.id);
+        else if (why.cause === 'collision') this.causes.note('collision', this.realTime, { what: why.what });
         else if (why.cause !== 'hazard' && this.machineForces.shear() > T.machines.belt.shear) this.noteBelt(p.id);
         else this.causes.note('lostGrip', this.realTime, { playerId: p.id });
       }
@@ -739,6 +751,7 @@ export class Simulation {
     this.rage.add(T.rage.restartRelief);
     this.machineForces.reset();
     this.toyForces.reset();
+    this.platforms.reset();
     // dropped in the same machine again?
     if (g.droppedIn && g.droppedIn === this.lastDropZone && line === 'restart') line = 'repeatFail';
     this.lastDropZone = g.droppedIn;
@@ -863,8 +876,10 @@ export class Simulation {
     });
     for (const ai of this.ai) ai.player.input = active ? ai.think(dt) : emptyInput();
 
+    this.platforms.move(dt);
     for (const p of this.players) this.controlPlayer(p, dt);
     this.applyCarrying(dt);
+    this.platforms.apply(dt);
     this.moveMovers(dt);
     this.machineForces.apply(dt);
     this.toyForces.apply();
@@ -876,7 +891,7 @@ export class Simulation {
   }
 
   private allTracks(): Tracked[] {
-    const list = [this.chairTrack, ...this.movers.map((m) => m.track), ...this.players.map((p) => p.track)];
+    const list = [this.chairTrack, ...this.movers.map((m) => m.track), ...this.platforms.list.map((m) => m.track), ...this.players.map((p) => p.track)];
     if (this.grandma.track) list.push(this.grandma.track);
     if (this.wig.track) list.push(this.wig.track);
     return list;
@@ -941,6 +956,14 @@ export class Simulation {
     let vz = v.z;
     let vy = v.y;
     const belt = this.machineForces.beltShare(p, dt);
+    // on a moving deck, a tilting plank or in the air after a trampoline: legs work in that frame of reference
+    const ride = this.platforms.ride(p);
+    if (ride) {
+      vx -= ride.was.x;
+      vz -= ride.was.z;
+      tx = tx * ride.walk + ride.slipX;
+      tz = tz * ride.walk + ride.slipZ;
+    }
     if (p.stun <= 0) {
       tx += belt.x;
       tz += belt.z;
@@ -967,8 +990,12 @@ export class Simulation {
         p.onGround = false;
       }
     }
+    if (ride) {
+      vx += ride.now.x;
+      vz += ride.now.z;
+    }
     p.body.setLinvel({ x: vx, y: vy, z: vz }, true);
-    if (Math.hypot(vx, vz) > 0.4) p.facing = Math.atan2(-vx, -vz);
+    if (Math.hypot(vx - (ride?.now.x ?? 0), vz - (ride?.now.z ?? 0)) > 0.4) p.facing = Math.atan2(-vx, -vz);
     if (p.handle) {
       const c = this.chair.translation();
       const pos = p.body.translation();
@@ -991,16 +1018,17 @@ export class Simulation {
     // One person can't lift a sedan chair while teammates exist: they just hold their end
     // low and wait (single-player-with-no-bots would skip this).
     const waiting = n === 1 && this.players.length > 1;
-    const lift = waiting ? 0 : (-T.gravity * mass) / n;
+    const flying = !!this.platforms.flight; // nobody carries anything while everybody falls together
+    const lift = waiting || flying ? 0 : (-T.gravity * mass) / n;
     for (const p of carriers) {
       const h = this.handleWorld(p.handle!);
       const tgt = this.handTarget(p);
-      if (waiting) tgt.y = Math.min(tgt.y, T.chair.restHeight + 0.06);
+      if (waiting) tgt.y = Math.min(tgt.y, this.platforms.floorUnderChair() + T.chair.restHeight + 0.06);
       const vh = chair.velocityAtPoint(h);
       const vp = p.body.linvel();
       const fx = (C.kH * (tgt.x - h.x) - C.cH * (vh.x - vp.x)) * scale;
       const fz = (C.kH * (tgt.z - h.z) - C.cH * (vh.z - vp.z)) * scale;
-      const fy = (C.kV * (tgt.y - h.y) - C.cV * (vh.y - vp.y)) * scale + lift;
+      const fy = (C.kV * (tgt.y - h.y) - C.cV * (vh.y - vp.y)) * scale * (flying ? T.platforms.tramp.arms : 1) + lift;
       chair.addForceAtPoint({ x: 0, y: fy, z: 0 }, h, true);
       chair.addForceAtPoint({ x: fx, y: 0, z: fz }, { x: h.x, y: h.y + C.armLift, z: h.z }, true);
       p.stretch = Math.hypot(tgt.x - h.x, tgt.y - h.y, tgt.z - h.z);
@@ -1009,7 +1037,7 @@ export class Simulation {
     const stabilisers = carriers.filter((p) => p.input.stabilise).length;
     const stab = stabilisers > 0 ? 1 + (C.stabiliseMul - 1) * Math.min(1, stabilisers / Math.max(1, n)) * 1.0 : 1;
     const stabD = stabilisers > 0 ? C.stabiliseDampMul : 1;
-    const people = Math.min(1, n / 2) * (n === 1 ? 0.55 : 1);
+    const people = Math.min(1, n / 2) * (n === 1 ? 0.55 : 1) * (flying ? T.platforms.tramp.upright : 1);
     const k = C.uprightK * stab * people * this.rage.steadiness;
     const c = C.uprightC * stabD * people;
     const corr = uprightCorrection(chair.rotation());
@@ -1095,6 +1123,24 @@ export class Simulation {
   }
   noteBelt(playerId?: number): void {
     this.causes.note('belt', this.realTime, playerId === undefined ? {} : { playerId });
+  }
+  notePlatform(what: 'seesaw' | 'landing' | 'ride' | 'pond', playerId?: number): void {
+    this.causes.note('platform', this.realTime, { what, ...(playerId === undefined ? {} : { playerId }) });
+  }
+  /** Back on the ground after a trampoline: she slides as far as the chair is askew, never out of it in one go. */
+  landed(another: boolean): void {
+    if (this.phase !== 'playing') return;
+    const tilt = tiltInfo(this.chair.rotation()).tilt * RAD;
+    this.addSlip(Math.max(0, (tilt - 6) / 19) * T.platforms.tramp.slide * this.rules.slip, 0.95);
+    if (!another && tilt > 13) this.scareGrandma(0.8);
+  }
+  /** Grandma and her chair in the duck pond. */
+  chairInPond(): void {
+    if (this.phase !== 'playing' || this.grandma.fallen) return;
+    this.causes.reset();
+    this.notePlatform('pond');
+    this.events.emit('platform', { what: 'splash', name: 'pond' });
+    this.dropGrandma(false);
   }
   /** Something soft shoved the chair: she slides a little, but a bump alone never throws her out. */
   bumpChair(slip: number, line: DialogueKey): void {
@@ -1239,6 +1285,8 @@ export class Simulation {
         p.body.setLinvel(v3(), true);
       }
     }
+
+    this.platforms.after(dt);
 
     // moving hazards knock players over
     for (const m of this.movers) {
@@ -1416,7 +1464,7 @@ export class Simulation {
     const fullyCarried = carriers.length >= Math.min(2, this.players.length);
     if (!this.usedAdvancedCarry) this.usedAdvancedCarry = carriers.some((p) => !p.isAI && (p.input.sprint || p.input.jump));
     // never in the tutorial, and never started in the middle of a road or at a machine
-    const canSurprise = !this.tutorial && !this.onRoad && !this.machineForces.zoneAt(this.chairTrack.p.z, 3) && (this.usedAdvancedCarry || this.chairTrack.p.z < this.level.livingRoom.truckClearZ);
+    const canSurprise = !this.tutorial && !this.onRoad && !this.machineForces.zoneAt(this.chairTrack.p.z, 3) && !this.platforms.near(this.chairTrack.p.z, 3) && (this.usedAdvancedCarry || this.chairTrack.p.z < this.level.livingRoom.truckClearZ);
     const surprise = this.surprises.update(dt, canSurprise && fullyCarried && !g.emergency && this.tantrumTimer <= 0, (1 + 0.15 * this.rage.stage) * diff.surprise, this.nearestCookieSide());
     if (surprise.say) this.say(surprise.say);
     this.extraTorqueLocal = { ...surprise.torque };
@@ -1528,7 +1576,7 @@ export class Simulation {
     const g = this.grandma;
     if (g.fallen) return;
     this.lastDrop = this.causes.resolve(this.realTime, this.tiltDeg, missedCatch);
-    g.droppedIn = this.machineForces.zoneAt(this.chairTrack.p.z, 3)?.name ?? null;
+    g.droppedIn = (this.machineForces.zoneAt(this.chairTrack.p.z, 3) ?? this.platforms.zoneAt(this.chairTrack.p.z, 1))?.name ?? null;
     this.practice = false;
     if (this.wig.on) this.popWig();
     g.fallen = true;

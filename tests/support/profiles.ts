@@ -36,7 +36,7 @@ export function player(profile: Profile, sim: Simulation, rng: () => number): Wa
   const seen = new WeakSet<object>();
   inner.route = () => {
     const list = route();
-    for (const w of list) if (!seen.has(w)) (seen.add(w), w.waitFor && rng() > H.wait && delete w.waitFor);
+    for (const w of list) if (!seen.has(w)) (seen.add(w), w.waitFor && !(w as { moving?: boolean }).moving && rng() > H.wait && delete w.waitFor); // nobody forgets that they are on a moving bridge
     return list;
   };
   const queue: PlayerInput[] = [];
