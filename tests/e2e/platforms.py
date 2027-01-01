@@ -9,7 +9,7 @@ same platform, nothing left behind after a long run, and that no public build co
 import functools, http.server, os, re, shutil, socketserver, subprocess, sys, tempfile, threading
 from playwright.sync_api import sync_playwright
 from returning import RETURNING
-from states import drawn, until
+from states import LEFTOVERS, drawn, know_the_shadow, until
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -168,18 +168,14 @@ with sync_playwright() as p:
 
     print('# A long way')
     pg = open_page(PUBLIC); pg.click('#btn-play'); until(pg, PLAYING)
-    MEM = """() => { const r = window.__ddg.renderer, m = r.renderer.info.memory, held = new Set();
-      const keep = (g) => { if (g?._listeners?.dispose?.length) held.add(g) }; r.scene.traverse(o => keep(o.geometry));
-      // the parts all platforms (and machines) are put together from are kept on purpose, on screen or not, and so are the belts' 3, 2 and 1: there is a fixed number of them
-      for (const V of [r.platforms, r.machines]) { for (const l of V.parts.values()) l.forEach(p => keep(p.geometry)); for (const x of Object.values(V.shared ?? {})) keep(x); for (const x of V.digits?.values() ?? []) keep(x) }
-      return [m.geometries - held.size, m.textures] }"""
+    know_the_shadow(pg, JUMP)
     spots = pg.evaluate("() => { const s = window.__ddg.sim, out = []; for (let i = 7; i < 70; i++) { s.streamCourse(6 - i * 24 - 3); if (s.chunks.get(i)?.platforms.zones.length) out.push(i) } return out }")
     def trip():
         for i in spots: pg.evaluate(JUMP, i); drawn(pg, 1)
-        pg.evaluate(JUMP, 1); drawn(pg, 2); return pg.evaluate(MEM)
+        pg.evaluate(JUMP, 1); drawn(pg, 2); return pg.evaluate(LEFTOVERS)
     trip(); trip(); first = trip(); again = trip(); third = trip() # the first two still meet things for the first time
     if pg.evaluate('() => window.__ddg.renderer.renderer.info.memory.geometries') == 0: print('  --  leftovers: not looked at, nothing is drawn under this condition')
-    else: check(len(spots) > 8 and max(again[0], third[0]) <= first[0] and third[1] <= first[1] + 1, f'three more trips past {len(spots)} sections with platforms leave nothing behind (shapes no longer in use, textures: {first}, {again}, {third})')
+    else: check(len(spots) > 8 and first[0] == again[0] == third[0] == 0 and third[1] <= first[1] + 1, f'three more trips past {len(spots)} sections with platforms leave nothing behind (shapes that belong to nobody, textures: {first}, {again}, {third})')
     pg.context.close(); browser.close()
 
 shutil.rmtree(LAB, ignore_errors=True)

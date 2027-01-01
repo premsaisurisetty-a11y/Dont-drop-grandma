@@ -4,15 +4,15 @@ interface Wire {
   room: string;
   from: string;
   to?: string;
-  k: 'join' | 'members' | 'hb' | 'bye' | 'data' | 'announce';
+  k: 'join' | 'members' | 'hb' | 'bye' | 'gone' | 'data' | 'announce';
   members?: string[];
   reliable?: boolean;
   data?: string;
   count?: number;
 }
 
-/** Longer than any pause of a tab that is still alive: two games drawn in software on one slow machine can stand still for 3 s. Closing a tab says goodbye at once. */
-const GONE_MS = 6000;
+/** As patient as the real connections (PeerJS and the relay: 15 s). It was 6 s: a host whose tab stood still for 8 s lost the room to its guest. Closing a tab says goodbye at once. */
+const GONE_MS = 15000;
 /** Our own clock check (every 400 ms) came this late: this tab stood still, and what the others said meanwhile is still waiting to be read. */
 const ASLEEP_MS = 2000;
 
@@ -66,14 +66,19 @@ export class LocalTransport implements NetworkTransport {
   }
 
   private heartbeat(): void {
-    if (!this.room) return;
+    if (!this.room || !this.members.includes(this.id)) return; // still knocking: not one of them yet
     this.post({ room: this.room, k: 'hb' });
     if (this.leader === this.id) this.post({ room: this.room, k: 'announce', count: this.members.length });
     const now = performance.now();
     // Whoever was asleep can't say that the others went quiet. A host that did threw out a guest who was just saying hello, and then never noticed the guest leaving.
     if (now - this.lastBeat > ASLEEP_MS) for (const m of this.members) this.lastSeen.set(m, now);
     this.lastBeat = now;
-    for (const m of [...this.members]) if (m !== this.id && now - (this.lastSeen.get(m) ?? now) > GONE_MS) this.dropMember(m);
+    const gone = this.members.filter((m) => m !== this.id && now - (this.lastSeen.get(m) ?? now) > GONE_MS);
+    // One decides for everybody, as the relay does: the first who is left. Or some would follow the next host already, and some still the old one.
+    if (gone.length && this.members.find((m) => !gone.includes(m)) === this.id) {
+      gone.forEach((m) => this.dropMember(m));
+      this.post({ room: this.room, k: 'members', members: this.members });
+    }
   }
 
   private setMembers(list: string[]): void {
@@ -112,6 +117,15 @@ export class LocalTransport implements NetworkTransport {
     if (w.to && w.to !== this.id) return;
     this.lastSeen.set(w.from, performance.now());
     switch (w.k) {
+      case 'hb': // somebody we gave up is back, and believes to be in the room still, perhaps even as its host
+        if (this.leader === this.id && !this.members.includes(w.from)) this.post({ room: this.room, k: 'gone', to: w.from });
+        break;
+      case 'gone':
+        // The room went on without us. The relay hangs up on whoever was silent for too long; here we have to go ourselves, or there are two hosts.
+        if (!this.members.includes(w.from) && this.id < w.from) break; // each gave up the other: one of the two stays
+        void this.leaveRoom();
+        this.emitter.emit({ type: 'error', message: 'Lost connection to multiplayer server' });
+        break;
       case 'join':
         if (this.leader === this.id && !this.members.includes(w.from) && this.members.length < 4) {
           this.setMembers([...this.members, w.from]);
@@ -119,7 +133,9 @@ export class LocalTransport implements NetworkTransport {
         }
         break;
       case 'members':
-        if (w.members) this.setMembers(w.members);
+        if (!w.members?.includes(this.id)) break; // about others: we are not in yet, or not any more
+        for (const m of this.members) if (!w.members.includes(m)) this.dropMember(m);
+        this.setMembers(w.members);
         break;
       case 'bye':
         this.dropMember(w.from);

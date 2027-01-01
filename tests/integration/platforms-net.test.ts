@@ -81,7 +81,7 @@ const across = (sim: Simulation) => sim.chair.translation().z < END;
 
 describe('platforms online', () => {
   it('older games are told to update: the same seed builds another route now', () => {
-    expect(PROTOCOL_VERSION).toBe(7);
+    expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(7); // 7: platforms in the route and in the snapshot
   });
 
   it.each([[2, 0], [3, 0], [4, 0], [2, 2]])('%i players and %i bots get over a seesaw, a trampoline and a bridge; guests see what the host does', async (players, bots) => {

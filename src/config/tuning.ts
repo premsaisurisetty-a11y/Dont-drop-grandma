@@ -128,6 +128,7 @@ export const TUNING = {
     jumpProbe: 0.85,
     mimicJumpLag: 0.08,
     releaseAfterAlone: 0.5,
+    lookForWay: 0.6, // empty-handed, pushing and getting nowhere for this long (s): look for a way round
     regroup: 0.3, // both at the same end or side: change to the opposite corner after this long (s)
     stabiliseChance: 0.6,
   },

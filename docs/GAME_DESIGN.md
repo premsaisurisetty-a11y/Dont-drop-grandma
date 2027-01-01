@@ -461,18 +461,58 @@ On Normal a full truck hit is an emergency every time; holding Q half a second l
 **Whole runs** (`report:feel`, 12 runs of 150 s): novice drops Easy 3 → 2, Normal 4 → 2, Hard 6 → 7; too few to call. All ten carrying manoeuvres give the same numbers as before.
 **To compare by hand:** `npm run dev`, `/?obstacle=truck` or `/?obstacle=balls`, keys 4, 5, 6 (original, limited, final).
 
-### A bot left behind the baskets (31 December 2026, Endless only)
+### Bots that lost their handle find their way back (31 December 2026, Endless only)
 
-A bot that lost its handle while hopping over the baskets stood against their far side for ever: without a handle nothing made a bot jump, and with one
-bot the player can't lift the chair alone. It now hops back. SIMULATED players who step back when nothing moves, 810 runs of up to 1 km (30 routes, three
-levels, three kinds of player, three densities of traffic), one bot:
+- **Baskets:** without a handle nothing made a bot jump, so it stood against the far side for ever. It now hops back.
+- **Stalls and walls:** it walked straight at the chair and pushed against whatever stood there. After 0.6 s of getting nowhere (`ai.lookForWay`) it looks for the nearest free way round.
+
+With one bot the player can't lift the chair alone, so either ended the run. Bots walk, run and jump by the same rules as people: nothing is moved by hand. Story has the same
+weakness and is unchanged. SIMULATED players:
 
 | | Before | After |
 |---|---|---|
-| Runs that ended there | 73 (9.0%) | 0 |
-| Drops per km | 0.92 | 0.95 |
+| 810 runs, same routes and players, one bot | 73 stuck | 0 |
+| 6,000 runs on other routes, teams of 2, 3 and 4 | – | 0 |
 
-No number was tuned. Story has the same weakness and is unchanged. Test: `tests/integration/teammates.test.ts`.
+Tests: `tests/integration/botrecovery.test.ts` (every level and team size, lost handles, spoiled jumps, checkpoints, somebody leaving online) and `teammates.test.ts`.
+
+### Traffic: values and evidence (31 December 2026, Endless only)
+
+Machines and platforms have three of every five sections to themselves, and roads come up only in the rest. So roads had gone from 6.0 per km (before the machines) to 3.6 and then 2.3.
+
+| Value | Before | Now | Why |
+|---|---|---|---|
+| Odds of a road among ordinary obstacles (`POOL`) | 1.1 | 1.9 | 3.5 roads per km, as before the platforms |
+| Roads in two sections in a row | allowed | never | something else in between, and room to recover |
+
+1,000 routes with fixed seeds, 3 km each. The route is the same on Easy, Normal and Hard.
+
+| | Before | Now |
+|---|---|---|
+| Roads per km; middle 80% of routes | 2.3; 1.3 to 3.3 | 3.5; 2.3 to 4.7 |
+| Routes without a road in the first 500 m | 28% | 11% |
+| Longest stretch without a road, typical / worst | 963 m / 3 km and more | 717 m / 2.4 km |
+| Machines and platforms per km | 17.0 and 8.9 | the same |
+| Other obstacles per km (truck, balls, lamp, milk, ramp, doors, weave) | 19.2 | 17.7 |
+| Baskets per km | 9.9 | 10.2 |
+| Most metres between two obstacles | 19 | 19 |
+| Same obstacle twice running | 1.4% | 1.2% |
+| Different kinds within 1.5 km, from 0 / 1.5 / 3 km on | 28 / 27 / 28 | 28 / 27 / 28 |
+
+SIMULATED players (careful, average, impatient; teams of 2, 3 and 4), 1,000 other routes on every difficulty, runs of up to 1 km, 3,000 before and 3,000 after:
+
+| | Before | Now | Difference, 95% range |
+|---|---|---|---|
+| Reached 1 km | 82.2% | 82.5% | -1.1 to +1.8 points |
+| Drops per km | 0.96 | 0.94 | -0.07 to +0.03 |
+| Near-drops per km | 6.2 | 6.1 | -0.3 to 0 |
+| Roads crossed at the first try | 96.3% | 96.5% | -0.3 to +0.8 points |
+| Waiting per km | 9.8 s | 10.4 s | +0.4 to +0.8 s |
+
+So the roads are back and nothing got measurably harder or easier, on any difficulty.
+
+Every road still leaves the whole team time to cross on Hard, and the first 5 m after a checkpoint stay free (`tests/integration/trafficb.test.ts`). Any change here changes every
+route: raise `PROTOCOL_VERSION` (`docs/NETWORK_PROTOCOL.md`).
 
 ## Jump input (Dec 2026)
 

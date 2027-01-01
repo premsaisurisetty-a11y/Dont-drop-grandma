@@ -39,6 +39,7 @@ Goal: a tidy repo where every change is tested automatically.
 - [x] Stale build files: builds now empty their folder and write `.vite/manifest.json` (`vite.config.ts`); old copies in `dist/assets` / `dist-poki/assets` listed for deletion; `dist*/` is git-ignored
 - [x] One-command verification: `npm run verify` (typecheck, tests, 3 builds, all browser tests)
 - [ ] GitHub Actions workflow (`.github/workflows/ci.yml`): `typecheck`, `test`, the three builds and all browser suites on every push and pull request, with screenshots, game state and traces kept when something fails. First run (8ec60fd) failed in the browser suites; cause found and fixed (docs/FINAL_QA_REPORT.md) — tick when a run on GitHub is green
+- [x] Two tabs on one computer (`?net=local`): a host that stands still no longer ends in two hosts (run #6 of GitHub, suite `machines`; `docs/NETWORK_PROTOCOL.md`, 1 January 2027)
 - [x] `players.py` hand checks no longer flaky on slow software rendering (they wait for states, not milliseconds)
 - [x] Fix the flaky two-window `tests/e2e/multiplayer.py` (now waits on game state instead of fixed timings)
 - [x] In-game FPS / ping overlay (toggle with `F3` or `?debug`)
@@ -107,7 +108,10 @@ Goal: enough game for 20–40 minutes of story plus endless replay.
 - [x] Credits screen (please check the names and roles)
 
 ### Endless additions
-- [x] Giant seesaws, giant trampolines, moving bridges: 12 variations from 150 m to 1,000 m, Blender models, protocol 7 (**development copy, not in the main folder yet**; `GAME_DESIGN.md`, 29 December 2026)
+- [x] Giant seesaws, giant trampolines, moving bridges: 12 variations from 150 m to 1,000 m, Blender models, protocol 7 (`GAME_DESIGN.md`, 29 December 2026)
+- [x] Traffic B: 3.5 roads per km instead of 2.3, never in two sections in a row, protocol 8 (`GAME_DESIGN.md`, "Traffic", 31 December 2026)
+- [x] Bots come back over the baskets when they lost their handle beyond them (31 December 2026; Story has the same weakness and is unchanged)
+- [ ] Teams of three: share the weight by position (own branch, plan ready)
 - [ ] Play them with people: is the trampoline too safe, are two bridges in a row too long, does everybody see why the seesaw tips?
 - [ ] Own recordings for spring, seesaw, bell and splash (`docs/AUDIO_NEEDS.md`)
 - [x] Foam hammers, conveyor belts, water cannons: 13 variations and 9 tested combinations, Blender models, brought in step by step from 100 m to 1,000 m (`GAME_DESIGN.md`, 28 December 2026)
