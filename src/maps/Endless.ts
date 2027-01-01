@@ -322,7 +322,9 @@ const POOL: { kind: TemplateKind; from: number; weight: number }[] = [
   { kind: 'ramp', from: 2, weight: 0.7 },
   { kind: 'lamp', from: 3, weight: 0.9 },
   { kind: 'balls', from: 4, weight: 0.9 },
-  { kind: 'road', from: 3, weight: 1.1 },
+  // Machines and platforms have three of every five sections to themselves; roads only come up in the rest. Traffic B: 3.5 per km
+  // over 1,000 routes (docs/GAME_DESIGN.md, "Traffic"). Any change here changes every route: raise PROTOCOL_VERSION.
+  { kind: 'road', from: 3, weight: 1.9 },
   { kind: 'doors', from: 5, weight: 0.8 },
 ];
 
@@ -340,8 +342,8 @@ function pickVehicle(rng: () => number, level: number) {
   return { ...v, color: v.colors[Math.floor(rng() * v.colors.length)]! };
 }
 
-function pick(rng: () => number, index: number, maxLen: number, after: TemplateKind | null): TemplateKind | null {
-  const never = after ? [after, ...(NEVER_AFTER[after] ?? [])] : [];
+function pick(rng: () => number, index: number, maxLen: number, after: TemplateKind | null, alsoNever: TemplateKind[] = []): TemplateKind | null {
+  const never = after ? [after, ...(NEVER_AFTER[after] ?? []), ...alsoNever] : alsoNever;
   const options = POOL.filter((p) => p.from <= index && TEMPLATE_LEN[p.kind] <= maxLen && !never.includes(p.kind));
   if (!options.length) return null;
   let r = rng() * options.reduce((a, o) => a + o.weight, 0);
@@ -440,13 +442,44 @@ export function platformPlan(seed: number, index: number): PlatformKind | null {
   return answer;
 }
 
+const levelAt = (index: number) => Math.min(1, Math.max(0, (index - 1) / 24));
+
+/** Trees, bushes and lamp posts outside the fences: the first thing drawn from a chunk's random stream. */
+function scenery(rng: () => number, z0: number): ChunkDef['decor'] {
+  return Array.from({ length: 6 }, (_, i) => ({
+    x: (i % 2 === 0 ? -1 : 1) * (ENDLESS_HALF + 2 + rng() * 6),
+    z: z0 - 2 - rng() * (CHUNK_LEN - 4),
+    kind: rng() < 0.6 ? ('tree' as const) : rng() < 0.7 ? ('bush' as const) : ('lamp-post' as const),
+    scale: 0.8 + rng() * 0.5,
+  }));
+}
+
+/** One or two ordinary obstacles, more often two as the run goes on. */
+function ordinary(seed: number, index: number, level: number, rng: () => number, never: TemplateKind[]): TemplateKind[] {
+  const kinds = [pick(rng, index, REGION_LEN, null, never)!];
+  const remaining = REGION_LEN - TEMPLATE_LEN[kinds[0]!] - 0.5;
+  if (level > 0.15 && rng() < 0.25 + 0.75 * level) {
+    const second = pick(rng, index, remaining, kinds[0]!, never);
+    if (second && (machinePlan(seed, index - 1)?.length ?? 0) <= 1) kinds.push(second); // breathe after a combination
+  }
+  return kinds;
+}
+
+/** Does the chunk have a road, going by the odds alone? (It may still have lost it to the rule this is for.) */
+function roadDrawn(seed: number, index: number): boolean {
+  if (index < 1 || machinePlan(seed, index) || platformPlan(seed, index)) return false;
+  const rng = chunkRng(seed, index);
+  scenery(rng, 0);
+  return ordinary(seed, index, levelAt(index), rng, []).includes('road');
+}
+
 /** Pure: the full content of chunk `index` for a given run seed. `only` replaces its obstacles and `depth` its level (obstacle lab, tests). */
 export function generateChunk(seed: number, index: number, only?: TemplateKind[], depth?: number): ChunkDef {
   const rng = chunkRng(seed, index);
   const z0 = chunkStart(index);
   const z1 = z0 - CHUNK_LEN;
   const theme = THEMES[Math.floor(index / 4) % THEMES.length]!;
-  const level = depth ?? Math.min(1, Math.max(0, (index - 1) / 24));
+  const level = depth ?? levelAt(index);
   const chunk: ChunkDef = {
     index, z0, z1, theme, level, templates: [],
     boxes: [], movers: [], cookies: [], hurdles: [], slippery: [], roads: [], checkpoint: null, path: [], decor: [],
@@ -467,16 +500,7 @@ export function generateChunk(seed: number, index: number, only?: TemplateKind[]
       { name: `c${index} fence ${s}`, kind: 'fence', pos: [s * (ENDLESS_HALF + 0.2), 0.5, (top + z1) / 2], half: [0.16, 0.5, len / 2], color: theme.fence, collide: false },
     );
   }
-  // scenery outside the fences
-  for (let i = 0; i < 6; i++) {
-    const s = i % 2 === 0 ? -1 : 1;
-    chunk.decor.push({
-      x: s * (ENDLESS_HALF + 2 + rng() * 6),
-      z: z0 - 2 - rng() * (CHUNK_LEN - 4),
-      kind: rng() < 0.6 ? 'tree' : rng() < 0.7 ? 'bush' : 'lamp-post',
-      scale: 0.8 + rng() * 0.5,
-    });
-  }
+  chunk.decor = scenery(rng, z0);
 
   if (index === 0) {
     chunk.boxes.push({ name: 'endless start wall', kind: 'wall', pos: [0, 1.5, z0 + 1.2], half: [ENDLESS_HALF + 0.4, 1.5, 0.2], color: 0xf6d6e0 });
@@ -489,19 +513,11 @@ export function generateChunk(seed: number, index: number, only?: TemplateKind[]
   chunk.checkpoint = { z: z0 - 0.5, spawn: { x: 0, z: z0 - 2.4 }, name: `${theme.name} · ${dist} m` };
   chunk.path.push({ x: 0, z: z0 - 2.4 });
 
-  // 1 or 2 obstacles, more often 2 as the run goes on
-  const kinds: TemplateKind[] = [];
-  const first = pick(rng, index, REGION_LEN, null)!;
-  kinds.push(first);
-  const remaining = REGION_LEN - TEMPLATE_LEN[first] - 0.5;
-  if (level > 0.15 && rng() < 0.25 + 0.75 * level) {
-    const second = pick(rng, index, remaining, first);
-    if (second) kinds.push(second);
-  }
+  // never a road straight after a section with a road: something else in between, and room to recover
+  const kinds = ordinary(seed, index, level, rng, !only && roadDrawn(seed, index - 1) ? ['road'] : []);
   const platform = only ? null : platformPlan(seed, index);
   const plan = only ?? (platform ? [platform] : machinePlan(seed, index));
   if (plan) kinds.splice(0, kinds.length, ...plan);
-  else if (kinds.length > 1 && (machinePlan(seed, index - 1)?.length ?? 0) > 1) kinds.length = 1; // breathe after a combination
   const used = kinds.reduce((a, k) => a + TEMPLATE_LEN[k], 0) + (kinds.length - 1) * 0.5;
   let zt = z0 - REGION_TOP - (REGION_LEN - used) / 2;
   let cookieN = 0;

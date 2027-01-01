@@ -9,7 +9,7 @@ public builds contains the lab.
 import functools, http.server, os, re, shutil, socketserver, subprocess, sys, tempfile, threading
 from playwright.sync_api import sync_playwright
 from returning import RETURNING
-from states import drawn, until
+from states import LEFTOVERS, drawn, know_the_shadow, until
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
 SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
@@ -166,6 +166,8 @@ with sync_playwright() as p:
     B = ctx.new_page(); B.on('pageerror', lambda e: errors.append(str(e))); B.goto(PUBLIC + f'?net=local&room={room}'); check(until(B, '() => window.__ddg?.match?.slots.length === 2', 90), 'a second player joins')
     until(B, "() => window.__ddg.hud.current === 'screen-room'"); B.click('#btn-ready'); until(A, "() => !document.getElementById('btn-start').disabled"); A.click('#btn-start'); until(A, PLAYING); until(B, PLAYING)
     JUMP = "(i) => { const s = window.__ddg.sim; s.streamCourse(6 - i * 24 - 3); s.checkpointIndex = i - 1; s.restartFromCheckpoint(); s.surprises.cooldown = 1e9; s.drops = 0 }"
+    HOSTS = "() => window.__ddg.match.isHost()"
+    check([A.evaluate(HOSTS), B.evaluate(HOSTS)] == [True, False], 'one is the host, the other one follows')
     for chunk in (5, 7, 11):
         A.evaluate(JUMP, chunk); jumped = A.evaluate("() => window.__ddg.sim.moverTime"); ALL = "() => JSON.stringify(window.__ddg.sim.machines)"
         # guests show a moment a little in the past, and with few pictures that moment can slip back a tenth of a second:
@@ -180,22 +182,18 @@ with sync_playwright() as p:
     A.evaluate(JUMP, toy); jumped = A.evaluate("() => window.__ddg.sim.moverTime"); until(B, f"() => window.__ddg.sim.prevMoverTime > {jumped} + 0.3", 90); drawn(B, 1)
     LANES = "() => { const s = window.__ddg.sim; return JSON.stringify([s.toyZones, s.toyPace, s.movers.filter(m => m.def.toy).map(m => m.def)]) }"
     check(A.evaluate("() => window.__ddg.sim.toyZones.length") > 0 and A.evaluate(LANES) == B.evaluate(LANES) and B.evaluate("() => window.__ddg.renderer.toys.live.length") > 0, f'chunk {toy}: both have the same toys in the same lanes at the same pace')
+    check([A.evaluate(HOSTS), B.evaluate(HOSTS)] == [True, False], 'and it stayed that way')
     shot(B, 'two_players_guest'); ctx.close()
 
     print('# A long way')
     pg = open_page(PUBLIC); pg.click('#btn-play'); until(pg, PLAYING)
-    # shapes the graphics card still holds although nothing in the scene uses them (three.js listens for 'dispose' on every shape it has
-    # sent there). The plain total depends on what the camera happened to see, so it can't tell a leak from a look to the side.
-    MEM = """() => { const r = window.__ddg.renderer, m = r.renderer.info.memory, held = new Set();
-      r.scene.traverse(o => { if (o.geometry && o.geometry._listeners?.dispose?.length) held.add(o.geometry) });
-      // the belts' 3, 2 and 1 are kept on purpose, on screen or not: three shapes, whenever they are first shown
-      for (const g of r.machines.digits?.values() ?? []) if (g._listeners?.dispose?.length) held.add(g); return [m.geometries - held.size, m.textures] }"""
+    know_the_shadow(pg, JUMP)
     def trip():
         for i in range(20, 60, 2): pg.evaluate(JUMP, i); drawn(pg, 1)
-        pg.evaluate(JUMP, 1); drawn(pg, 2); return pg.evaluate(MEM)
+        pg.evaluate(JUMP, 1); drawn(pg, 2); return pg.evaluate(LEFTOVERS)
     trip(); first = trip(); again = trip(); third = trip() # the first one still meets things for the first time
     if pg.evaluate('() => window.__ddg.renderer.renderer.info.memory.geometries') == 0: print('  --  leftovers: not looked at, nothing is drawn under this condition')
-    else: check(max(again[0], third[0]) <= first[0] and third[1] <= first[1] + 1, f'three more trips past 60 chunks of machines leave nothing behind (shapes no longer in use, textures: {first}, {again}, {third})')
+    else: check(first[0] == again[0] == third[0] == 0 and third[1] <= first[1] + 1, f'three more trips past 60 chunks of machines leave nothing behind (shapes that belong to nobody, textures: {first}, {again}, {third})')
     pg.context.close(); browser.close()
 
 shutil.rmtree(LAB, ignore_errors=True)

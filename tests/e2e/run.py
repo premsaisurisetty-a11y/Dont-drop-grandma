@@ -31,7 +31,7 @@ FAILED = re.compile(r'^\s*FAIL[: ]')
 # What the game thinks is going on. Only game state: no saved data, no page addresses beyond the test's own.
 STATE = """() => {
   const d = window.__ddg, out = { screen: [...document.querySelectorAll('.screen.visible')].map(e => e.id), hidden: document.hidden,
-    size: [innerWidth, innerHeight, devicePixelRatio], cores: navigator.hardwareConcurrency };
+    size: [innerWidth, innerHeight, devicePixelRatio], cores: navigator.hardwareConcurrency, longestPause: window.__longestPause };
   if (performance.memory) out.heapMB = +(performance.memory.usedJSHeapSize / 1048576).toFixed(1);
   if (window.__events) out.events = window.__events.slice(-40); // what happened, in order (states.py)
   if (!d) return { ...out, note: 'no debug hooks on this page (Poki build, or the game has not started)' };
@@ -44,11 +44,14 @@ STATE = """() => {
     players: safe(() => s.players.map((p, i) => { const a = R.glbPlayers[i] && R.glbPlayers[i].animator;
       return { id: p.id, bot: p.isAI, at: xyz(p.body.translation()), handle: p.handle, grip: r(p.grip), stretch: r(p.stretch), onGround: p.onGround, stun: r(p.stun), regrabLock: r(p.regrabLock),
         clip: a && a.currentBase, oneShot: a && a.currentOneShot, ik: a && r(a.ikWeight), handError: a && a.handError.map(e => r(e, 3)) } })),
-    net: safe(() => d.match && { host: d.match.isHost(), started: d.match.started, slots: d.match.slots.map(x => x.kind), snapshots: d.match.snapsReceived }),
+    net: safe(() => d.match && { host: d.match.isHost(), started: d.match.started, slots: d.match.slots.map(x => x.kind), snapshots: d.match.snapsReceived, members: d.match.transport.members?.length }),
     render: safe(() => ({ calls: R.renderer.info.render.calls, triangles: R.renderer.info.render.triangles, geometries: R.renderer.info.memory.geometries, textures: R.renderer.info.memory.textures, frame: R.renderer.info.render.frame })) } }"""
 # How fast this page really draws (many checks depend on it), and on what.
 SPEED = """() => new Promise(done => { const t0 = performance.now(); let n = 0; const f = () => { n++; performance.now() - t0 < 500 ? requestAnimationFrame(f) : done(+(n * 1000 / (performance.now() - t0)).toFixed(1)) }; requestAnimationFrame(f); setTimeout(() => done(0), 1500) })"""
 
+# The longest time this page did nothing at all: on a busy computer that explains more failures than anything else.
+PAUSES = """(() => { let last = performance.now(); const p = window.__longestPause = { seconds: 0, endedAt: 0 };
+  setInterval(() => { const now = performance.now(), s = (now - last - 250) / 1000; if (s > p.seconds) { p.seconds = +s.toFixed(1); p.endedAt = +(now / 1000).toFixed(1) } last = now }, 250) })()"""
 
 # ── in the suite's own process ──────────────────────────────────────────────────────────────────
 
@@ -73,6 +76,9 @@ class Watcher:
         return page
 
     def context(self, ctx):
+        if not getattr(ctx, '_ddg_watched', False):
+            ctx._ddg_watched = True
+            ctx.add_init_script(PAUSES)
         if self.trace and not getattr(ctx, '_ddg_traced', False):
             ctx._ddg_traced = True
             ctx.tracing.start(screenshots=True, snapshots=True)
@@ -197,14 +203,31 @@ def play(name, out, trace=False, condition=None):
             last = (last + [line.rstrip()])[-3:]
         code = p.wait()
         timer.cancel()
+        # some suites end at once (os._exit), without tidying up: nothing they started may slow down the next one
+        try: os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError: pass
     if code and not failed: failed.append('stopped with exit code %d: %s' % (code, ' / '.join(last)))
     return {'suite': name, 'passed': code == 0, 'seconds': round(time.time() - t0), 'failed': failed}
 
-def annotate(result):
+def circumstances(where):
+    """One line about the pages at the first failed check: who was the host, and how long a page stood still."""
+    try:
+        with open(os.path.join(where, 'failures.json')) as f: first = json.load(f)[0]
+        def page(p):
+            s = p.get('state') if isinstance(p.get('state'), dict) else {}
+            net, pause = s.get('net'), s.get('longestPause') or {}
+            role = ('host' if net['host'] else 'guest') + f" ({net.get('members')} in the room)" if isinstance(net, dict) else 'not online'
+            return f"page {p['page']}: {role}, longest pause {pause.get('seconds', '?')} s, {p.get('frames_per_second', '?')} pictures a second"
+        return '; '.join(page(p) for p in first['pages'])
+    except (OSError, ValueError, LookupError, TypeError, AttributeError): return ''
+
+def annotate(result, where):
     """GitHub shows these on the run's summary page, so the failing check is visible without opening the log."""
     clean = lambda s: s.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
     for f in result['failed'][:8]:
         print(f"::error title=Browser suite {result['suite']}::{clean(f[:400])}", flush=True)
+    how = circumstances(where)
+    if how: print(f"::notice title=Browser suite {result['suite']}, the pages at the first failure::{clean(how[:600])}", flush=True)
 
 def main(argv):
     opt = lambda k, d: argv[argv.index(k) + 1] if k in argv else d
@@ -230,7 +253,7 @@ def main(argv):
                 r['second_run'] = 'also failed: ' + '; '.join(again['failed'][:3]) if not again['passed'] else 'passed (so the failure does not happen every time)'
             if ON_GITHUB: print('::endgroup::', flush=True)
             if r['passed']: shutil.rmtree(where, ignore_errors=True)
-            else: annotate(r)
+            else: annotate(r, where)
             results.append(r)
     lines = ['| Suite | Result | Time | What failed |', '|---|---|---|---|']
     for r in results:

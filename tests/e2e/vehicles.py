@@ -63,7 +63,7 @@ TRAFFIC = """() => { const r = window.__ddg.renderer, s = window.__ddg.sim, out 
   return out }"""
 
 # stream ahead until a chunk with this template loads, then restart the team at the checkpoint before it
-# Roads share the route with every other obstacle and come about twice per km, by chance: the next one can be 2 km away (seed 862081973).
+# Roads share the route with every other obstacle and come 3 to 4 times per km, by chance: the next one can be 2 km away (seed 862081973).
 GOTO = """(after) => { const s = window.__ddg.sim; let found = null;
   for (let z = s.chair.translation().z - 10; z > -6000 && !found; z -= 12) {
     s.streamCourse(z);

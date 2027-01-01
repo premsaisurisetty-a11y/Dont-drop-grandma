@@ -87,6 +87,22 @@ Endless is the default route (switch with **Route** on the title screen or in th
 
 See `docs/ROADMAP.md` for the progress checklist, `docs/ARCHITECTURE.md` for how it fits together and `docs/PERFORMANCE.md` for measurements.
 
+## Privacy
+
+`npm run check:private` looks through every file Git knows for user names, folders of this computer, e-mail addresses, keys, private settings and
+Blender's safety copies. `npm run verify` and GitHub run it too. To have it look at every commit before it is made, once per computer:
+
+```
+git config core.hooksPath .githooks
+```
+
+Your e-mail address is part of every commit and public on GitHub. To use the address GitHub gives you instead, in this project only:
+
+1. GitHub, **Settings**, **Emails**: tick **Keep my email addresses private** and **Block command line pushes that expose my email**.
+2. Copy the address shown there. It looks like `12345678+yourname@users.noreply.github.com`.
+3. In this folder: `git config user.email "12345678+yourname@users.noreply.github.com"` (without `--global`, so other projects stay as they are).
+4. Check: `git config user.email`. Commits made before keep the old address.
+
 ## Dependency versions (locked in package-lock.json)
 
 three 0.187 · @dimforge/rapier3d-compat 0.21 · vite 8.4 · typescript 7.1 · vitest 5.1 · vite-plugin-singlefile 2.3

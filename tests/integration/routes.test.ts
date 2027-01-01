@@ -70,8 +70,8 @@ describe('Endless routes: walked with real physics', () => {
     expect(first / walked).toBeGreaterThan(0.95);
   }, 300_000);
 
-  // The browser test that holds W for 100 m could not finish on these three of the routes 1 to 40.
-  it.each([2, 31, 37])('route %i: holding W walks into the stall before 100 m, steering round it does not', async (seed) => {
+  // The browser test that holds W for 100 m could not finish on these three of the routes 1 to 40 (Traffic B's routes).
+  it.each([2, 14, 37])('route %i: holding W walks into the stall before 100 m, steering round it does not', async (seed) => {
     const at = 4; // the chunk that holds the 100 m mark
     expect(chunkStart(at)).toBeGreaterThan(-100);
     expect(chunkStart(at) - CHUNK_LEN).toBeLessThan(-100);

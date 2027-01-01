@@ -1,5 +1,6 @@
 import { TUNING as T, type HandleId } from '../config/tuning';
 import { emptyInput, type PlayerInput } from '../core/types';
+import { ENDLESS_HALF } from '../maps/Endless';
 import { GROUPS, RAPIER } from '../physics/PhysicsWorld';
 import type { Simulation, SimPlayer } from '../sim/Simulation';
 
@@ -29,6 +30,9 @@ export class AIPlayerController {
   private emergencyDelay = 0;
   private beltFelt = { x: 0, z: 0 };
   private lopsidedFor = 0;
+  private blockedFor = 0;
+  /** empty-handed and something high in the way: first to `x`, then straight on until `z` */
+  private detour: { x: number; z: number; for: number } | null = null;
 
   constructor(
     private sim: Simulation,
@@ -107,8 +111,9 @@ export class AIPlayerController {
       const h = this.targetHandle();
       const spot = sim.standSpot(h);
       const pos = me.body.translation();
-      const dx = spot.x - pos.x;
-      const dz = spot.z - pos.z;
+      const way = sim.course === 'endless' ? this.wayRound(pos, spot, dt) : null; // (Story stays as it was)
+      const dx = (way ?? spot).x - pos.x;
+      const dz = (way ?? spot).z - pos.z;
       const d = Math.hypot(dx, dz);
       if (d > 0.3) {
         const k = d < 1 ? 1 : 1 / d;
@@ -118,9 +123,9 @@ export class AIPlayerController {
       }
       // join the leader, or grab back on after being knocked off while others still hold her
       const wanted = this.leaderAttachedFor > A.grabDelay || (me.lastRelease !== null && me.lastRelease !== 'manual' && sim.carriers().length > 0);
-      if (wanted && d < 0.9 && me.regrabLock <= 0) inp.grip = true;
-      // the baskets are between me and the chair: hop back over them, or I'd stand against the far side for ever (Story stays as it was)
-      if (sim.course === 'endless' && d > 0.9 && me.onGround && this.lowAhead(pos, { x: dx / d, y: 0, z: dz / d }, T.player.radius + 0.35)) inp.jump = true;
+      if (wanted && !way && d < 0.9 && me.regrabLock <= 0) inp.grip = true;
+      // the baskets are between me and the chair: hop back over them, or I'd stand against the far side for ever
+      if (sim.course === 'endless' && (way || d > 0.9) && me.onGround && this.lowAhead(pos, { x: dx / d, y: 0, z: dz / d }, T.player.radius + 0.35)) inp.jump = true;
       if (sim.platforms.leftBehind(me) && this.seq % 40 === 0) inp.jump = true; // the chair is across the water: jump in, the ducks bring us over
       return inp;
     }
@@ -219,6 +224,39 @@ export class AIPlayerController {
     inp.stabilise = !!seen?.steady || this.emergencyFor > this.emergencyDelay && this.emergencyFor > 0 || (sim.tiltDeg > 10 && this.stabiliseRoll < A.stabiliseChance)
       || (this.stabiliseRoll < A.braceChance && (sim.machineForces.waterThreat(me.body.translation().z) || sim.platforms.brace())); // brace before the water hits
     return inp;
+  }
+
+  /**
+   * Straight to the chair is the way back, unless a stall or a wall stands in it: whoever pushes and gets nowhere looks for the nearest
+   * place to pass. Null = straight on.
+   */
+  private wayRound(pos: { x: number; z: number }, spot: { x: number; z: number }, dt: number): { x: number; z: number } | null {
+    const { sim, player: me } = this;
+    if (this.detour) {
+      const { x, z } = this.detour;
+      const past = Math.abs(pos.z - z) < 0.3 || (spot.z - pos.z) * (z - pos.z) < 0;
+      if ((this.detour.for -= dt) > 0 && !past) return Math.abs(pos.x - x) > 0.25 ? { x, z: pos.z } : { x, z };
+      this.detour = null;
+      this.blockedFor = 0;
+    }
+    const v = me.body.linvel();
+    const far = Math.hypot(spot.x - pos.x, spot.z - pos.z) > 0.9;
+    this.blockedFor = far && me.onGround && Math.hypot(v.x, v.z) < 0.5 && !sim.platforms.near(pos.z) ? this.blockedFor + dt : 0;
+    if (this.blockedFor < T.ai.lookForWay) return null;
+    this.blockedFor = 0;
+    const ahead = Math.sign(spot.z - pos.z) || 1;
+    const free = (x: number, z: number, dir: { x: number; y: number; z: number }, reach: number) => !sim.world.castRay(new RAPIER.Ray({ x, y: 0.9, z }, dir), reach, true, undefined, GROUPS.envQuery);
+    const LONG = 2.5; // m: past a stall, with room for the body
+    for (let k = 0.5; k < 2 * ENDLESS_HALF; k += 0.25)
+      for (const side of [Math.sign(spot.x - pos.x) || 1, -(Math.sign(spot.x - pos.x) || 1)]) {
+        const x = pos.x + side * k;
+        if (Math.abs(x) > ENDLESS_HALF - 0.5 || !free(pos.x, pos.z, { x: side, y: 0, z: 0 }, k + 0.35)) continue;
+        if ([-0.4, 0, 0.4].every((w) => free(x + w, pos.z, { x: 0, y: 0, z: ahead }, LONG))) {
+          this.detour = { x, z: pos.z + ahead * LONG, for: 8 };
+          return { x, z: pos.z };
+        }
+      }
+    return null;
   }
 
   /** Something to hop over right ahead: it is there at shin height, and not at chest height. */

@@ -2,7 +2,8 @@
 Two-window multiplayer test over the local (BroadcastChannel) test network.
 Usage:  npm run build && python3 tests/e2e/multiplayer.py [--shots DIR]
 Covers: create room, join by invite link, ready/start, both players carry, network grab/release,
-client mirrors the host, host leaves -> client takes over as host.
+client mirrors the host, a host whose tab stands still (for a while: keeps the room; for too long: one host, not two),
+host leaves -> client takes over as host.
 """
 import http.server, socketserver, threading, functools, sys, os
 from playwright.sync_api import sync_playwright
@@ -44,6 +45,8 @@ def shot(page, name):
 STATE = """() => { const d = window.__ddg, s = d.sim, m = d.match, c = s.chair.translation();
   return { role: m ? m.role : 'none', started: m ? m.started : false, slot: s.localIndex, z: c.z, y: c.y, phase: s.phase,
            players: s.players.map(p => [p.isAI ? 'ai' : 'human', p.handle]), fallen: s.grandma.fallen, bytes: m ? m.bytesOut : 0 } }"""
+
+STAND_STILL = "(s) => { const t = performance.now(); while (performance.now() - t < s * 1000); }"  # the page does nothing else meanwhile
 
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path='/usr/bin/google-chrome', headless=True,
@@ -93,6 +96,15 @@ with sync_playwright() as p:
     check(abs(sa['z'] - sb['z']) < 1.0, 'client mirrors host chair')
     check(not sa['fallen'], 'grandma safe')
 
+    # The host's tab stands still, as on an overloaded computer, and comes back: still the host, and the guest still follows it.
+    # (On GitHub, 31 December, the guest had taken the room over and both were hosts.)
+    A.evaluate(STAND_STILL, 8); B.wait_for_timeout(1500)
+    sa, sb = A.evaluate(STATE), B.evaluate(STATE)
+    print('paused 8 s: A', sa['role'], sa['players'], 'B', sb['role'])
+    check(sa['role'] == 'host' and sb['role'] == 'client' and sa['players'][1][0] == 'human', 'a host that stood still for 8 s is still the only host, and the guest still plays')
+    clock = A.evaluate("() => window.__ddg.sim.moverTime")
+    check(until(B, "() => window.__ddg.sim.moverTime > %f" % clock, 15) and A.evaluate("() => window.__ddg.sim.moverTime") >= B.evaluate("() => window.__ddg.sim.prevMoverTime") - 0.01, 'and both follow one clock again')
+
     # client releases its handle over the network (bring its window to the front, like a real player)
     B.bring_to_front(); B.wait_for_timeout(300)
     B.keyboard.press('KeyE')
@@ -118,6 +130,18 @@ with sync_playwright() as p:
     shot(B, 'mp05_after_migration')
     print('after    B:', sb)
     check(sb['z'] < z0 - 1.5 and sb['phase'] in ('playing', 'won'), 'new host keeps playing')
+
+    # the old host's place is free again. Now B stands still for too long: C takes over, and B, once awake, is told and goes. Never two hosts for good.
+    code = B.evaluate("() => window.__ddg.match.code")
+    C = ctx.new_page(); C.on('pageerror', lambda e: errors.append(str(e)))
+    C.goto(f'http://127.0.0.1:{PORT}/index.html?net=local&room={code}')
+    check(until(C, "() => window.__ddg?.match?.started && !window.__ddg.match.isHost()", 60), 'somebody drops in')
+    B.evaluate(STAND_STILL, 18)
+    check(until(C, "() => window.__ddg.match.role === 'host'", 15), 'a host that stood still for 18 s is given up')
+    gone = until(B, "() => window.__ddg.hud.current === 'screen-online' && window.__ddg.match?.role !== 'host'", 20)
+    print('paused 18 s: B', B.evaluate("() => [window.__ddg.hud.current, window.__ddg.match?.role, document.getElementById('online-status').textContent]"), 'C', C.evaluate(STATE)['role'])
+    check(gone and 'lost the connection' in B.inner_text('#online-status'), 'and is told so when it wakes up, instead of playing on as a second host')
+    check(C.evaluate(STATE)['role'] == 'host', 'one host is left')
     browser.close()
 
 httpd.shutdown()

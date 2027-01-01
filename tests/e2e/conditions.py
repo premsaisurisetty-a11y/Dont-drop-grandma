@@ -33,5 +33,5 @@ def apply(condition):
         original = cls.new_page
         cls.new_page = lambda self, *a, _original=original, **k: page(_original(self, *a, **k))
     if condition == 'contention':
-        busy = [subprocess.Popen(['sh', '-c', 'while :; do :; done']) for _ in range(6)]
+        busy = [subprocess.Popen(['sh', '-c', 'while :; do :; done'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(6)]  # (holding on to our output would keep run.py waiting for more)
         atexit.register(lambda: [b.kill() for b in busy])

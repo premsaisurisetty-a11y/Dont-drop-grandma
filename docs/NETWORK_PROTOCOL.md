@@ -1,4 +1,4 @@
-# Network protocol (version 7)
+# Network protocol (version 8)
 
 Host-authoritative peer-to-peer over **Poki Netlib** (WebRTC data channels, `@poki/netlib` 0.0.21).
 The **lobby leader is the host**: it runs the only real `Simulation`. Everyone else mirrors it.
@@ -62,6 +62,14 @@ Clients buffer snapshots and render **100 ms in the past**, interpolating betwee
 
 `?net=local` swaps Netlib for `LocalTransport` (BroadcastChannel between tabs on the same machine). `&lag=120&loss=0.1` simulates a bad connection. `tests/e2e/multiplayer.py` drives two windows through the whole flow, and `tests/integration/multiplayer.test.ts` covers the protocol in Node with an in-memory hub (including 20% packet loss).
 
+That test connection follows the same rules as the relay, so that two tabs on one overloaded computer behave like two players online:
+- Whoever is silent for 15 s has left (it was 6 s until 1 January 2027: on GitHub a host's tab stood still, its guest took the room over, and both were hosts for good).
+- One tab decides for everybody: the first in line who is left.
+- Whoever comes back after that is told ("lost connection") and leaves, as when the relay hangs up. Joining again with the same code works.
+- Closing a tab is noticed at once.
+
+`tests/integration/localnet.test.ts` lets hosts and guests stand still for 1 to 30 s with 2, 3 and 4 players; `tests/e2e/multiplayer.py` does it with real tabs for 8 and 18 s. None of this touches PeerJS, Netlib or the relay.
+
 ## Endless mode fields (added)
 - `LOBBY` / `START` carry `course` (`story` | `endless`); the host chooses it in the lobby.
 - `SNAP` carries `co` (course), `sd` (seed), `ds` (distance), `ro` (run over), `cc` (cookies collected) and `ck` as a **list of collected cookie ids** (it was a bitmask, which couldn't cover streamed cookies). A client whose course or seed differs from the snapshot switches to it, then streams the same chunks locally.
@@ -83,7 +91,14 @@ Measured with four carriers, host's snapshots over 8 s: without a machine 458 by
 | The host leaves: the next one carries on with the same machines at the same moment | PASS |
 | Real internet, over PeerJS, the relay or Netlib | NOT TESTED |
 
-## Endless platforms (version 7, development copy, 29 December 2026)
+## More roads in Endless (version 8, 31 December 2026)
+- **Why the number went up:** guests get only the seed and build the route themselves. With Traffic B (`GAME_DESIGN.md`, "Traffic") the same seed gives another route. No message changed.
+- **Version 7 was never public:** the website is on 6. But test builds with 7 and the older routes exist, and with one number for two routes a guest could walk through cars that are not on the screen.
+- **Any change to the generator needs a new number.** `tests/integration/trafficb.test.ts` keeps a fingerprint of three routes next to the number and fails if only one of them changes.
+- `tests/integration/trafficb-net.test.ts`: 2, 3 and 4 players have the same sections, platforms and cars (within 12 cm, one sixtieth of a second of driving); 6, 7 and 9 are refused with the usual sentence.
+- **The relay did not change** and need not be deployed again.
+
+## Endless platforms (version 7, 29 December 2026)
 - **Why the number went up:** from 150 m on the same seed builds another route, and seesaws and bridges have a state of their own. Versions 6 and 7 refuse each other with the usual sentence.
 - **`pl`** (optional, in `SNAP`): four numbers for every platform within 30 m of the chair: id, angle or position, phase, time in that phase. Guests blend between two snapshots like everything else. Missing when no platform is near.
 - **`fl`** (optional): how long the team has been in the air, for the falling shadow and the pose.

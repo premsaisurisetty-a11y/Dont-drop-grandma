@@ -8,7 +8,7 @@ import type { DropInfo } from '../sim/DropCause';
  *
  * Channels: 'reliable' for lobby/control/events, 'unreliable' for inputs and snapshots.
  */
-export const PROTOCOL_VERSION = 7; // 7: seesaws, trampolines and moving bridges in Endless (other route, their state in the snapshot, the `platform` event); 6: the toy truck and the balls of Endless run at another pace on Easy and Normal; 5: Endless machines (the same seed now builds a different route from chunk 5 on); 4: snapshots and inputs on their own unreliable channel over PeerJS; 3: drop causes, surprise phase/direction, near misses, milestones
+export const PROTOCOL_VERSION = 8; // 8: more roads in Endless (every route is another one). 7: seesaws, trampolines and moving bridges in Endless (other route, their state in the snapshot, the `platform` event); 6: the toy truck and the balls of Endless run at another pace on Easy and Normal; 5: Endless machines (the same seed now builds a different route from chunk 5 on); 4: snapshots and inputs on their own unreliable channel over PeerJS; 3: drop causes, surprise phase/direction, near misses, milestones
 
 export interface LobbySlot {
   kind: 'human' | 'ai';
