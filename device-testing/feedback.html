@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><link rel="icon" href="data:,"><meta name="viewport" content="width=device-width,viewport-fit=cover"><title>Your opinion: Don't Drop Grandma</title><link rel="stylesheet" href="/device-testing/kit.css">
+<style>.scale{display:grid;grid-template-columns:repeat(10,1fr);gap:6px}.scale button{min-width:0;padding:0;min-height:48px}.ends{display:flex;justify-content:space-between;gap:12px}.choices{display:flex;flex-wrap:wrap;gap:8px}.choices button{font-weight:500;min-height:44px;padding:4px 13px}fieldset{border:0;padding:0;margin:26px 0 0;min-width:0}legend{padding:0;margin:0 0 6px}.send{width:100%;min-height:58px;font-size:19px;margin-top:26px}@media(max-width:480px){.scale{grid-template-columns:repeat(5,1fr)}}</style></head><body><main>
+<div id="form"><h1 id="title">How was it?</h1><p>Be honest: a bad mark helps more than a polite one. Skip whatever you like. Please write no names.</p>
+<h2>From 1 to 10</h2><div id="ratings"></div>
+<h2>Obstacles</h2><div id="obstacles"></div>
+<h2>In your own words</h2><p class="quiet">One or two words are enough.</p><div id="words"></div>
+<p class="problem" id="problem" role="alert" hidden></p><button class="go send" id="send" type="button">Send</button></div>
+<div id="thanks" hidden><h1>Thank you!</h1><p>That's all. You can give the device back, or keep playing for fun.</p><p class="row"><a class="button" id="more">Play some more</a></p></div>
+</main><script>
+const D="__DATA__",Q=new URLSearchParams(location.search),id=Q.get('player')??'',host=Q.get('by')==='host',KEY='ddg.test.answers.'+id,$=i=>document.getElementById(i),el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+let A={};try{A=JSON.parse(localStorage.getItem(KEY))??{}}catch{}
+const keep=()=>{try{localStorage.setItem(KEY,JSON.stringify(A))}catch{}};
+$('title').textContent=host?'Answers of '+id+', typed in by you':'How was it, '+id+'?';
+const pick=(box,k,v,b)=>{A[k]=A[k]===v?null:v;keep();for(const x of box.querySelectorAll('button'))x.setAttribute('aria-pressed',String(x===b&&A[k]===v))};
+for(const[k,q,low,high]of D.RATINGS){const box=el('div',{className:'scale'});for(let i=1;i<=10;i++){const b=el('button',{type:'button',textContent:i});b.setAttribute('aria-pressed',String(A[k]===i));b.onclick=()=>pick(box,k,i,b);box.append(b)}$('ratings').append(el('fieldset',{},el('legend',{className:'ask',textContent:q+(k==='multiplayer'?' Skip this if you played alone.':'')}),box,el('div',{className:'ends quiet'},el('span',{textContent:'1 = '+low}),el('span',{textContent:'10 = '+high}))))}
+for(const[k,q]of[['favourite','Which obstacle did you enjoy most?'],['unfair','Which obstacle felt unfair?']]){const box=el('div',{className:'choices'});for(const[v,n]of[...Object.entries(D.FAMILIES),['none',k==='unfair'?'None of them':'I don’t remember']]){const b=el('button',{type:'button',textContent:n});b.setAttribute('aria-pressed',String(A[k]===v));b.onclick=()=>pick(box,k,v,b);box.append(b)}$('obstacles').append(el('fieldset',{},el('legend',{className:'ask',textContent:q}),box))}
+for(const[k,q]of D.QUESTIONS){const t=el('textarea',{id:'w-'+k,value:A[k]??'',maxLength:600});t.oninput=()=>{A[k]=t.value;keep()};$('words').append(el('label',{htmlFor:'w-'+k,textContent:q}),t)}
+$('more').href='/?player='+id;
+$('send').onclick=async()=>{const say=t=>{$('problem').textContent=t;$('problem').hidden=false};if(!Object.values(A).some(x=>x!==null&&x!==''))return say('Nothing is filled in yet.');$('send').disabled=true;try{const r=await fetch('/device-testing/feedback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...A,player:id,by:host?'host':'player'})});if(!r.ok)throw r.status;try{localStorage.removeItem(KEY)}catch{}$('form').hidden=true;$('thanks').hidden=false;scrollTo(0,0)}catch(e){say(e===400?'This player number is not known on the laptop.':'The laptop did not answer. Your answers are still here: try again.');$('send').disabled=false}};
+</script></body></html>

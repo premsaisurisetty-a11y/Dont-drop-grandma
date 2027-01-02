@@ -3,6 +3,8 @@
 **Status: no human playtests have been run yet.** Every number elsewhere in these docs comes from scripted
 or simulated players. Fill in the results tables below only with real sessions.
 
+**The kit for it is in `device-testing/`, and `device-testing/PLAYER_TESTS.md` says minute by minute what to do.** It measures, collects marks from 1 to 10 and shows the results. The pages below are the older plan: the groups and goals still hold, its questions and its 1 to 5 scale are replaced.
+
 What we want to learn, in order:
 1. Do new players understand how to carry Grandma without being told?
 2. When they drop her, do they know why, and do they want another go?

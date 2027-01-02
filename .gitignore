@@ -19,3 +19,11 @@ __pycache__/
 # Blender safety copies made before scripts reset the scene
 art/blender/_autosave/
 .cache/
+
+# Player tests: results, exported files and private notes stay on this computer, wherever they are saved
+/device-testing/results*/
+/device-testing/private/
+*ddg-test-*.csv
+*ddg-test-*.json
+*ddg-test-*.xlsx
+SIMULATED-*

@@ -4,7 +4,6 @@
  */
 (() => {
   const T = window.__DDG_TEST ?? { build: '?', exported: false };
-  const player = new URLSearchParams(location.search).get('player'); // ?player=P3: only the player's form, no numbers on screen
   const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('ddg.test.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('ddg.test.' + k, JSON.stringify(v)); } catch { /* private window */ } } };
   const round = (x, n = 0) => (Number.isFinite(x) ? +x.toFixed(n) : null);
 
@@ -105,7 +104,7 @@
   const SESSIONS = { solo: { name: 'This device, 15 minutes', steps: SOLO }, wifi: { name: 'Two players, same Wi-Fi', steps: DUO }, internet: { name: 'Two players, different networks', steps: DUO } };
 
   // ── the panel ──
-  let root, box, tab = player ? 'form' : 'live', open = false, pausedByUs = false, message = '';
+  let root, box, tab = 'live', open = false, pausedByUs = false, message = '';
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const $ = (q) => root.querySelector(q);
   const press = (code) => { for (const type of ['keydown', 'keyup']) dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true })); };
@@ -129,7 +128,7 @@
       table{width:100%;border-collapse:collapse} td{padding:5px 0;border-bottom:1px solid #d9cbe6;vertical-align:top} td:last-child{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;padding-left:10px}
       input,textarea,select{width:100%;min-height:46px;border:2px solid #2b1840;border-radius:10px;background:#fff;padding:8px} textarea{min-height:64px} label{display:block;margin:12px 0 4px;font-weight:600} .row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0} .row button{flex:1}
       .say{background:#efe6fa;border-radius:10px;padding:8px 12px;margin:10px 0} .bar{height:8px;border-radius:4px;background:#e4d6f2;overflow:hidden} .bar i{display:block;height:100%;background:#7b4fa3}
-    </style><button class="pill" type="button">${player ? 'FORM' : 'TEST'}</button><div class="mini" hidden></div><div class="box" role="dialog" aria-label="Testing panel" hidden></div>`;
+    </style><button class="pill" type="button">TEST</button><div class="mini" hidden></div><div class="box" role="dialog" aria-label="Testing panel" hidden></div>`;
     document.body.append(host); box = $('.box');
     $('.pill').onclick = () => toggle(!open);
     box.addEventListener('click', onClick); box.addEventListener('input', onInput); box.addEventListener('change', onInput);
@@ -145,14 +144,14 @@
     return [['FPS now', now?.fps ?? '…'], ['Average FPS while playing', all ? `${all.fps} (${all.seconds} s)` : 'play first'], ['Slowest 1% of pictures', all ? `${all.low} FPS` : '…'], ['Frame time, usual / worst', now ? `${now.frameMs} / ${now.worstMs} ms` : '…'], ['Script time per picture', now ? `${now.scriptMs} ms` : '…'], ['Draw calls', now?.calls ?? '…'], ['Triangles', now?.triangles?.toLocaleString() ?? '…'], ['Graphics quality', quality()], ['Picture size', `${Math.round(innerWidth * game.renderer.renderer.getPixelRatio())} x ${Math.round(innerHeight * game.renderer.renderer.getPixelRatio())}`], ['Network, there and back', o], ['Pauses in the connection', game.match ? `${M.stalls} (longest ${M.longestStall} ms)` : 'not online'], ['Memory (JavaScript)', memory()], ['Textures / shapes', `${game.renderer.renderer.info.memory.textures} / ${game.renderer.renderer.info.memory.geometries}`], ['Loading', `${M.loading} s, ${M.sizeKB ? `${(M.sizeKB / 1000).toFixed(1)} MB` : 'size unknown'}`], ['Drawn by', M.graphics + (M.software ? ' (NO graphics card: these FPS do not count)' : '')], ['Problems noticed', M.errors.length + M.contextLost]];
   }
   function refresh() {
-    const mini = $('.mini'), show = !player && !open && store.get('mini', false); mini.hidden = !show;
+    const mini = $('.mini'), show = !open && store.get('mini', false); mini.hidden = !show;
     if (show) { const n = read(live), a = read(run); live = meter(); if (n) mini.textContent = [`${Math.round(n.fps)} FPS, avg ${a ? Math.round(a.fps) : '-'}`, `${n.frameMs} ms`, `${n.calls} draws`, `${Math.round(n.triangles / 1000)}k tris`, quality().replace('step ', '').replace(' of ', '/'), ...(performance.memory ? [memory()] : []), ...(game.match ? others().map((o) => `ping ${o.ms ?? '-'} ms`) : [])].join('\n'); }
     if (open && tab === 'live') { const t = $('#live'); if (t) t.innerHTML = rows().map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join(''); }
   }
   function draw() {
     box.hidden = !open; if (!open) return refresh();
-    const tabs = player ? '' : `<div class="top">${[['live', 'Numbers'], ['session', 'Test session'], ['form', 'Player form']].map(([k, n]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${n}</button>`).join('')}</div>`;
-    box.innerHTML = `${tabs}${message ? `<p class="say" role="status">${esc(message)}</p>` : ''}${{ live: liveView, session: sessionView, form: formView }[tab]()}<div class="row"><button data-do="close">Back to the game</button></div>`;
+    const tabs = `<div class="top">${[['live', 'Numbers'], ['session', 'Test session']].map(([k, n]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+    box.innerHTML = `${tabs}${message ? `<p class="say" role="status">${esc(message)}</p>` : ''}${{ live: liveView, session: sessionView }[tab]()}<div class="row"><button data-do="close">Back to the game</button></div>`;
     refresh();
   }
   const liveView = () => `<table><tbody id="live"></tbody></table><div class="row"><button data-do="reset">Start the average again</button><button data-do="mini" class="${store.get('mini', false) ? 'on' : ''}">${store.get('mini', false) ? 'Hide' : 'Show'} numbers while playing</button></div>`;
@@ -164,34 +163,21 @@
     const [id, name, what, ask] = list[i];
     return `<div class="bar" style="margin-top:12px"><i style="width:${(100 * i) / list.length}%"></i></div><p class="quiet">Step ${i + 1} of ${list.length}, ${esc(SESSIONS[s.type].name)}</p><h2>${name}</h2><p>${what}</p><p class="quiet">Go back to the game to do it, then open this panel again. Speed is measured by itself.</p><label for="why">${ask}</label><input id="why" placeholder="Anything to add? (optional)"><div class="row"><button data-answer="yes" class="go">Yes</button><button data-answer="no">No</button><button data-answer="skipped">Could not test</button></div><div class="row"><button data-do="undo" ${i ? '' : 'disabled'}>One step back</button><button data-do="abandon">Give up this session</button></div>`;
   }
-  const FORM = [['fun', 'How much fun was it?', 'score'], ['difficulty', 'How difficult was it? (1 = far too easy, 5 = far too hard)', 'score'], ['replay', 'Would you play again?', ['Yes', 'Maybe', 'No']], ['invite', 'Would you invite friends?', ['Yes', 'Maybe', 'No']], ['frustrating', 'Most frustrating moment?', 'text'], ['funniest', 'Funniest moment?', 'text'], ['suggestion', 'One thing you would improve?', 'text']];
-  function formView() {
-    const f = store.get('form', {}), L = game.log.summary();
-    return `<h2>Player ${esc(player ?? '')}</h2>${player ? '' : `<label for="pn">Player number (no real names)</label><input id="pn" data-form="player" value="${esc(f.player)}" placeholder="P1">`}
-      <p class="quiet">Noted by itself: loading ${M.loading} s, first grab ${L.firstGrabSeconds ?? '-'} s, first checkpoint ${L.firstCheckpointSeconds ?? '-'} s, drops ${L.drops.length}, played ${Math.round(L.sessionSeconds / 60)} min</p>
-      ${FORM.map(([k, q, kind]) => `<label ${kind === 'text' ? `for="f-${k}"` : ''}>${q}</label>${kind === 'text' ? `<textarea id="f-${k}" data-form="${k}">${esc(f[k])}</textarea>` : `<div class="row" role="group" aria-label="${esc(q)}">${(kind === 'score' ? [1, 2, 3, 4, 5] : kind).map((v) => `<button data-pick="${k}" data-value="${v}" class="${String(f[k]) === String(v) ? 'on' : ''}">${v}</button>`).join('')}</div>`}`).join('')}${sendButtons('form')}`;
-  }
   const sendButtons = (what) => `<div class="row">${T.exported ? '' : `<button data-send="${what}" class="go">Send to the laptop</button>`}<button data-share="${what}" class="${T.exported ? 'go' : ''}">${T.exported ? 'Share the results' : 'Show as text'}</button></div>`;
 
-  async function result(what) {
-    const a = about(), L = game.log.summary();
-    if (what === 'form') {
-      const f = store.get('form', {});
-      return { kind: 'player', about: a, playtest: L, run: read(run), errors: M.errors, answers: f, row: { build: a.build, player: player ?? f.player, device: a.device, browser: `${a.system}, ${a.browser}`, loadingSeconds: M.loading, firstGrabSeconds: L.firstGrabSeconds, firstCheckpointSeconds: L.firstCheckpointSeconds, drops: L.drops.length, playedSeconds: L.sessionSeconds, ...Object.fromEntries(FORM.map(([k]) => [k, f[k]])) } };
-    }
+  async function result() {
+    const a = about();
     const s = sessionNow(), g = (id, k) => s.answers[id]?.measured?.[k] ?? '', count = (x) => Object.values(s.answers).filter((v) => v.answer === x).length;
     return { kind: 'device', about: a, session: s, now: await snapshot(), run: read(run), errors: M.errors, row: { build: a.build, session: s.type, device: a.device, browser: `${a.system}, ${a.browser}`, graphics: a.graphics, software: a.software ? 'YES, do not count' : 'no', screen: a.screen, loadingSeconds: s.loading ?? M.loading, endlessFps: g('endless', 'fps'), endlessLow: g('endless', 'low'), storyFps: g('story', 'fps'), storyLow: g('story', 'low'), trafficFps: g('traffic', 'fps'), trafficLow: g('traffic', 'low'), yes: count('yes'), no: count('no'), skipped: count('skipped'), errors: M.errors.length } };
   }
   function onInput(e) {
     const t = e.target, v = t.value;
     if (t.dataset.keep) store.set(t.dataset.keep, v);
-    if (t.dataset.form) store.set('form', { ...store.get('form', {}), [t.dataset.form]: v });
     if (t.dataset.session) store.set('session', { ...sessionNow(), [t.dataset.session]: v });
   }
   async function onClick(e) {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
     if (d.tab) { tab = d.tab; message = ''; return draw(); }
-    if (d.pick) { store.set('form', { ...store.get('form', {}), [d.pick]: d.value }); const y = box.scrollTop; draw(); box.scrollTop = y; return; }
     if (d.start) { store.set('session', { type: d.start, started: new Date().toISOString(), loading: M.loading, answers: {} }); step = meter(); return draw(); }
     if (d.answer) {
       const s = sessionNow(), [id] = SESSIONS[s.type].steps.find(([k]) => !s.answers[k]);
@@ -199,12 +185,11 @@
     }
     if (d.send) {
       b.disabled = true;
-      if (d.send === 'form' && !(player ?? store.get('form', {}).player)) return tell('Fill in the player number first, for example P1.');
-      try { const r = await fetch('/device-testing/result', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(await result(d.send)) }); if (!r.ok) throw new Error(r.status); store.set(d.send === 'form' ? 'form' : 'session', null); tell('Saved on the laptop. Thank you!'); } catch { tell('The laptop did not answer. Is the test server still running? Your answers are still here: try again, or use “Show as text”.'); }
+      try { const r = await fetch('/device-testing/result', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(await result()) }); if (!r.ok) throw new Error(r.status); store.set('session', null); tell('Saved on the laptop. Thank you!'); } catch { tell('The laptop did not answer. Is the test server still running? Your answers are still here: try again, or use “Show as text”.'); }
       return;
     }
     if (d.share) {
-      const text = JSON.stringify(await result(d.share), null, 1);
+      const text = JSON.stringify(await result(), null, 1);
       if (T.exported && navigator.share) { try { await navigator.share({ title: 'Test results', text }); return; } catch { /* closed: show the text instead */ } }
       message = 'Copy all of this text and send it:'; draw(); const area = document.createElement('textarea'); area.readOnly = true; area.style.height = '40vh'; area.value = text; box.querySelector('.say').after(area); box.scrollTop = 0; area.focus(); area.select(); return;
     }

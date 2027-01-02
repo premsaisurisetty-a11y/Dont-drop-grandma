@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><link rel="icon" href="data:,"><meta name="viewport" content="width=device-width,viewport-fit=cover"><title>Help us test: Don't Drop Grandma</title><link rel="stylesheet" href="/device-testing/kit.css">
+<style>main{text-align:left}.big{width:100%;min-height:60px;font-size:20px;margin-top:10px}ul{padding-left:20px;margin:8px 0}li{margin:5px 0}</style></head><body><main>
+<h1>Help us test a game about carrying a grandma</h1>
+<p>You play under a number. We don't ask for your name.</p>
+<ul><li>We note how the game goes: times, distance, drops, and how fast it runs on this device.</li><li>The person running the test may write down what they see.</li><li>It stays on one laptop here. You can stop at any time and have it deleted.</li></ul>
+<p>Turn the sound on, please.</p>
+<p class="problem" id="problem" role="alert" hidden></p>
+<div id="again" hidden><button class="go big" id="goon" type="button"></button></div>
+<button class="big" id="start" type="button">OK, let me play</button>
+</main><script>
+const Q=new URLSearchParams(location.search),$=i=>document.getElementById(i),post=(n,b)=>fetch('/device-testing/'+n,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>{if(!r.ok)throw 0;return r.json()});
+const get=()=>{try{return localStorage.getItem('ddg.test.id')}catch{return null}},play=id=>location.replace('/?player='+id+(Q.has('room')?'&room='+encodeURIComponent(Q.get('room')):''));
+const old=get();
+if(old)post('hello',{player:old}).then(r=>{if(!r.known)return;$('again').hidden=false;$('goon').textContent='Go on as '+old;$('goon').onclick=()=>play(old);$('start').classList.remove('go');$('start').textContent='I’m somebody else'}).catch(()=>{});else $('start').classList.add('go');
+$('start').onclick=async()=>{$('start').disabled=true;try{const{id}=await post('join',{simulated:!!navigator.webdriver});
+// a new person on the same device: no settings, records or finished tutorial from the one before (only this test address is cleared)
+try{localStorage.clear();localStorage.setItem('ddg.test.id',id)}catch{}play(id)}catch{$('problem').textContent='The laptop did not answer. Is this device on the same Wi-Fi, and is the test still running?';$('problem').hidden=false;$('start').disabled=false}};
+</script></body></html>

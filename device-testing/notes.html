@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><link rel="icon" href="data:,"><meta name="viewport" content="width=device-width,viewport-fit=cover"><title>Notes: Don't Drop Grandma</title><link rel="stylesheet" href="/device-testing/kit.css">
+<style>main{max-width:760px}.who{position:sticky;top:0;background:var(--paper);padding:8px 0;z-index:1}.who button{min-width:58px}.now{font-variant-numeric:tabular-nums}.codes{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px;margin:14px 0}.codes button{min-height:62px}.codes button.just{background:var(--go);color:var(--ink)}ul{list-style:none;padding:0}li{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding:6px 0}li button{min-height:44px;padding:2px 12px;font-size:14px}.write{display:flex;gap:8px}.write button{flex:none}</style></head><body><main>
+<h1>Watch and note</h1><p class="quiet">One press is enough: the time, the distance and the obstacle are added by themselves.</p>
+<div class="who row" id="who" role="group" aria-label="Player"></div><p class="now" id="now" role="status"></p>
+<div id="pad" hidden><div class="codes" id="codes"></div><form class="write" id="write"><input id="words" maxlength="600" placeholder="In your own words (no names)" aria-label="Note in your own words"><button>Note</button></form><p class="problem" id="problem" role="alert" hidden></p><h3>Just noted</h3><ul id="list"></ul></div>
+</main><script>
+const D="__DATA__",key=new URLSearchParams(location.search).get('key'),K=key?'?key='+encodeURIComponent(key):'',$=i=>document.getElementById(i),el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+let me=null,all=[];
+const post=async(n,b)=>{try{const r=await fetch('/device-testing/'+n+K,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({player:me,...b})});if(!r.ok)throw 0;$('problem').hidden=true}catch{$('problem').textContent='Not saved. Is the test still running on the laptop?';$('problem').hidden=false;return false}await load();return true};
+const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+for(const[c,n]of Object.entries(D.NOTES)){const b=el('button',{type:'button',textContent:n});b.onclick=async()=>{if(await post('note',{code:c})){b.classList.add('just');setTimeout(()=>b.classList.remove('just'),700)}};$('codes').append(b)}
+$('write').onsubmit=async e=>{e.preventDefault();if($('words').value.trim()&&await post('note',{words:$('words').value}))$('words').value=''};
+function draw(){const shown=all.filter(p=>p.seen!==null&&p.seen<1800||p.id===me).slice(-12);if(!me&&shown.length)me=(shown.filter(p=>p.seen<20).at(-1)??shown.at(-1)).id;
+$('who').replaceChildren(...shown.map(p=>{const b=el('button',{type:'button',textContent:p.id});b.setAttribute('aria-pressed',String(p.id===me));b.onclick=()=>{me=p.id;draw()};return b}));
+const p=all.find(x=>x.id===me);$('pad').hidden=!p;if(!p){$('now').textContent='Nobody is playing yet.';return}
+const n=p.now,on=p.seen!==null&&p.seen<20;$('now').textContent=(p.source==='simulated'?'SIMULATED, not a person. ':'')+(!n||n.t==null?'Has not pressed PLAY yet.':`${on?'Playing for':'Not connected. Was playing for'} ${clock(n.t)}, ${n.metres} m, ${n.drops} ${n.drops===1?'drop':'drops'}, ${n.people} ${n.people===1?'person':'people'} + ${n.bots} ${n.bots===1?'bot':'bots'}${n.tutorial?', in the tutorial':''}.`)+(p.answered?' Has answered the questions.':'');
+$('list').replaceChildren(...p.notes.slice().reverse().map(n=>{const b=el('button',{type:'button',textContent:'Take back'});b.onclick=()=>post('unnote',{id:n.id});return el('li',{},el('span',{textContent:[D.NOTES[n.code],n.words].filter(Boolean).join(': ')}),b)}))}
+async function load(){try{const r=await fetch('/device-testing/live.json'+K);if(r.ok){all=await r.json();draw()}}catch{$('now').textContent='The laptop is not answering.'}}
+load();setInterval(load,2500);
+</script></body></html>

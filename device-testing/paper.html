@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><link rel="icon" href="data:,"><meta name="viewport" content="width=device-width"><title>Paper sheets: Don't Drop Grandma</title>
+<style>*{box-sizing:border-box}body{margin:0 auto;max-width:190mm;padding:10mm 8mm;font:11pt/1.4 system-ui,sans-serif;color:#111;background:#fff}h1{font-size:16pt;margin:0}h2{font-size:12pt;margin:14px 0 4px}p{margin:4px 0 8px}.r{display:flex;gap:14px;margin:8px 0}.f{flex:1;display:flex;gap:6px;align-items:end}.f i{flex:1;border-bottom:1px solid #555;height:18px}.s{display:grid;grid-template-columns:1fr auto;gap:2px 14px;margin:5px 0;align-items:center}.s span{letter-spacing:5px;white-space:nowrap}.s small{color:#444}.l{border-bottom:1px solid #555;height:23px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #777;height:24px;padding:2px 6px;text-align:left;font-size:10pt}button{font-size:16px;padding:10px 18px}section+section{break-before:page;margin-top:30px}@media print{button{display:none}body{padding:0}section+section{margin:0}@page{margin:12mm}}</style></head><body>
+<button onclick="print()">Print</button>
+<section><h1>Sheet for the person watching</h1><p>Only needed when the laptop itself is being played on, or the test runs on the public website. No names.</p>
+<div class="r"><div class="f">Player<i></i></div><div class="f">Date, start time<i></i></div><div class="f">Device, browser<i></i></div></div>
+<div class="r"><div class="f">PLAY to first grab, s<i></i></div><div class="f">Carried 5 m alone, s<i></i></div><div class="f">First checkpoint, s<i></i></div></div>
+<div class="r"><div class="f">Tutorial: done / skipped / not finished<i></i></div><div class="f">Furthest, m<i></i></div><div class="f">Played, min<i></i></div></div>
+<div class="r"><div class="f">Started again without being asked, times<i></i></div><div class="f">People + bots<i></i></div></div>
+<h2>What happened</h2><p id="codes"></p><table id="log"><tr><th style="width:15%">Time</th><th style="width:13%">Metres</th><th style="width:30%">Word from the list</th><th>Where, and what they said</th></tr></table></section>
+<section><h1>Sheet for the player</h1><p>Skip whatever you like. No names. Circle one number.</p><div class="r"><div class="f">Player<i></i></div><div class="f">Date<i></i></div></div><div id="ratings"></div><div id="words"></div></section>
+<script>
+const D="__DATA__",$=i=>document.getElementById(i),el=(t,x,c)=>{const e=document.createElement(t);if(x!==undefined)e.textContent=x;if(c)e.className=c;return e};
+$('codes').textContent=Object.values(D.NOTES).join(' · ');for(let i=0;i<17;i++){const r=el('tr');for(let k=0;k<4;k++)r.append(el('td'));$('log').append(r)}
+for(const[,q,a,b]of D.RATINGS){const s=el('div',undefined,'s'),t=el('div',q+' ');t.append(el('small',`(1 = ${a}, 10 = ${b})`));s.append(t,el('span','1 2 3 4 5 6 7 8 9 10'));$('ratings').append(s)}
+for(const q of ['Which obstacle did you enjoy most?','Which obstacle felt unfair?',...D.QUESTIONS.map(x=>x[1])]){$('words').append(el('h2',q),el('div',undefined,'l'))}
+</script></body></html>

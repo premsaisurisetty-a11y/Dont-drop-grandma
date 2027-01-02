@@ -1,9 +1,15 @@
 # Testing on real devices
 
 This folder is only for testing. It is not part of the game: the game's files are never changed, and no build contains it.
-A small server on your laptop serves the finished build to phones on your own Wi-Fi and adds a **TEST** button to the copies it sends out.
+A small server on your laptop serves the finished build to phones on your own Wi-Fi and adds a button to the copies it sends out: **TEST** for you, **I'M DONE** for players.
 
-## 1. Start (Windows PowerShell)
+**Testing with players, step by step: `PLAYER_TESTS.md`.** This page is about devices.
+
+## 1. Start
+
+**Double-click `START_PLAYER_TESTING.cmd`** in the project folder. It checks Node.js, the packages and the build, builds the game if the build is old, starts the server and opens your page. `OPEN_TEST_RESULTS.cmd` only shows old results. Neither changes the firewall or any other Windows setting.
+
+The same by hand, in Windows PowerShell:
 
 ```powershell
 cd "D:\Documents\Don't Drop Grandma\dont-drop-grandma"
@@ -11,16 +17,16 @@ npm.cmd run build
 node device-testing/serve.mjs
 ```
 
-It prints a QR code, the address for phones and the address for this laptop. Keep the window open.
+It prints a QR code for players, the address for testing a device (it ends in `/?test`) and the page for results. Keep the window open.
 
 - **Windows Firewall may ask about Node.js.** Tick **Private networks** only and allow it. Leave the firewall on.
 - **Your laptop's own address,** if you want to check it:
   ```powershell
   Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -like "*Wi-Fi*" } | Select-Object InterfaceAlias, IPAddress
   ```
-  The phone address is then `http://THAT-ADDRESS:4173/`.
+  The phone address is then `http://THAT-ADDRESS:4173/?test`.
 - **Wrong network picked?** `node device-testing/serve.mjs --ip 192.168.1.5`
-- **Stop:** press **Ctrl + C** in that window. If you closed the window and it still runs, this stops only that program:
+- **Stop:** type **S** and Enter in the launcher's window, or press **Ctrl + C**. If you closed the window and it still runs, this stops only that program:
   ```powershell
   Get-NetTCPConnection -LocalPort 4173 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Get-Process -Id $_ }
   Stop-Process -Id NUMBER     # the Id shown above, after checking that its name is node
@@ -47,7 +53,7 @@ Without this kit, **F3** or `?debug` still shows the game's own small overlay (F
 
 Do this on: Android Chrome, iPhone Safari, Windows Chrome, Windows Edge, and a laptop with integrated graphics (the laptop can be the same as one of the Windows ones).
 
-1. Open the address in a **private window**, so it is a real first visit. Sound on, battery saver off.
+1. Open the address that ends in **`/?test`** in a **private window**, so it is a real first visit. Sound on, battery saver off.
 2. **TEST**, **Test session**, type the device's model and year, then **This device, 15 minutes**.
 3. Read a step, press **Back to the game**, do it, open **TEST** again and answer. The speed of each step is measured for you.
    Steps: loading, tutorial, moving, grabbing, jumping, emergency catch, Story, Endless, heavy traffic, graphics levels, sound, turning or resizing, away and back, on battery (laptops), starting again.
@@ -63,7 +69,7 @@ Private windows forget everything when closed, so do the last step ("Starting ag
 
 ## 4. Two players
 
-**First on the same Wi-Fi:** both open the address, then **Test session**, **Two players, same Wi-Fi**. The game introduces the two players through the free public PeerJS server, so both need internet.
+**First on the same Wi-Fi:** both open the address that ends in `/?test`, then **Test session**, **Two players, same Wi-Fi**. The game introduces the two players through the free public PeerJS server, so both need internet.
 
 **Then on two different networks.** The Wi-Fi address can't work here, so both players need a website. *Nothing has been put online for this; it needs your go-ahead first.*
 
@@ -96,14 +102,20 @@ Note in particular:
 - **Player 2 disappears / player 1 leaves:** if the player loses signal without closing the page, a bot takes over (or a friend becomes host) after 15 to 20 seconds with the new relay. The live relay of 27 December is still the old one and does not notice.
 - Then swap: player 1 on mobile data.
 
-## 5. Ten first-time players
+## 5. Players
 
-1. Open `http://localhost:4173/device-testing/`. Press the player's number, **P1** to **P10**, and scan the code with their phone, or open the link on this laptop. Always in a private window.
-2. Say only: *"This is a game about carrying a grandma. Think out loud. I can't help you, sorry!"* Then stay silent for 10 minutes. Help once if somebody is stuck for a full minute, and write down where.
-3. The player presses **FORM** and answers: fun, difficulty, play again, invite friends, most frustrating, funniest, one improvement. Device, loading time, first grab, first checkpoint, drops and playing time are filled in by the game's own playtest log.
-4. **Send to the laptop.** Everything lands in `device-testing/results/players.csv`, which opens in Excel.
+See `PLAYER_TESTS.md`. In short: players scan the code, get a number (P01, P02 …), play, press **I'M DONE** and answer. You take notes, and everything lands on `http://localhost:4173/device-testing/`.
 
-No names, only P1 to P10. Mix devices: about half on their own phones. A paper version is linked on the same page. What to look for, and the targets: `docs/PLAYTEST.md`.
+| File | What it is |
+|---|---|
+| `player.js` | measures a player's game, on their device |
+| `join.html`, `feedback.html` | the welcome and the questions |
+| `notes.html`, `dashboard.html`, `paper.html` | your notes, the results, the paper sheets |
+| `results.mjs`, `results.test.mjs` | all the arithmetic, and its tests: `node --test device-testing/results.test.mjs` |
+| `launch.mjs`, `build-check.mjs` | what the two `.cmd` files run |
+| `OBSERVER_CHECKLIST.html` | one page to print for the person watching |
+| `network-tests.mjs` | the 14 multiplayer checks |
+| `results/` | what was collected. Git ignores it |
 
 ## What to send back
 

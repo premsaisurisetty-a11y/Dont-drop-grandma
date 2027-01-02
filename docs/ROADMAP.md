@@ -56,7 +56,7 @@ Goal: prove that carrying Grandma is funny and fair with real people before spen
 
 ### Playtest setup
 - [x] Write a short playtest plan and script: `docs/PLAYTEST.md` (add `?playtest` to the address for a "Copy playtest notes" button)
-- [ ] Playtest sheet (Google Sheet): tester, device, mode, time to first grab, time to first checkpoint, drops + cause, funniest moment, most frustrating moment, "would you play again?" 1–5
+- [x] Playtest kit on the laptop instead of a Google Sheet: measures, questions from 1 to 10, results and CSV (`device-testing/PLAYER_TESTS.md`). Not used with real people yet
 - [ ] 5 solo testers (story + endless), 3 pairs in co-op on the same Wi-Fi, 2 pairs on different networks
 
 ### Targets (from `GAME_DESIGN.md`)
